@@ -75,6 +75,8 @@ export interface ServerLead {
 /** A lead after the page has matched its category to an industry group (-1 when there is no match). */
 export interface Lead extends ServerLead {
   grp: number;
+  /** The state the lead is in, or an empty string when it is not known. */
+  st: string;
 }
 
 export interface Notice {

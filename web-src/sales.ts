@@ -18,7 +18,7 @@ import type {
 } from './sales/types.js';
 import {
   SL, agoText, catLabel, dayOffset, diffDays, domain, esc, fmtAt, fuFull, fuText, has, pad2, plural, safeUrl,
-  sclass, shiftM, socialLabel, sysText, toTitleCase, ucfirst, waLinkOf, monthKey,
+  sclass, shiftM, socialLabel, stateOf, sysText, toTitleCase, ucfirst, waLinkOf, monthKey,
 } from './sales/util.js';
 
 /** Fields a claim can change from the Assigned panel. */
@@ -128,13 +128,18 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     r.personalNumber = r.personalNumber || '';
     r.keywords = r.keywords || '';
     r.linkedin = r.linkedin || '';
-    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1 });
+    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1, st: stateOf(r.state || '', r.addr || '') });
   }
   const LEADS: Lead[] = DATA.leads.map(prepLead);
 
   /* The Scale dashboard has no area or category filter. */
   function hasFullFilters(): boolean {
     return DATA.category !== 'scale' && DATA.me.category !== 'scale';
+  }
+
+  /* On Reach the Phone filter starts ticked, since a lead without a phone number cannot be called. */
+  function defaultNeed(): string[] {
+    return hasFullFilters() ? ['phone'] : [];
   }
 
   /* Scale salespeople work in one place, so they are not offered a service switcher anywhere. */
@@ -151,7 +156,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /** The word for a stage as it shows on screen is SL(); STAGES, ALLSTAGES and PAGE live in sales/consts.ts. */
   const state: AppState = {
-    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: [], open: '', sort: 'rev', page: 0,
+    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
     kpiPeriod: 'month', read: {}, modal: null,
   };
@@ -348,7 +353,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function renderInfo(): void {
     const all = open_();
     const rows = all.filter((l) => {
-      return (!state.area || !hasFullFilters() || l.area === state.area) && (state.grp === '' || l.grp === state.grp) && (!state.cat || !hasFullFilters() || l.cat === state.cat) && needOk(l) &&
+      return (!state.area || !hasFullFilters() || l.st === state.area) && (state.grp === '' || !hasFullFilters() || l.grp === state.grp) && (!state.cat || !hasFullFilters() || l.cat === state.cat) && needOk(l) &&
         matchQ(l);
     });
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
@@ -357,7 +362,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
     let h = '<div class="head"><h1>Leads</h1><span class="sub">' + esc(svcName()) + '</span></div>' +
       '<div class="tools"><div class="tools-d">' +
-      (hasFullFilters() ? ddHtml('area', 'Filter by area') + ddHtml('cat', 'Filter by category') : '') + toolsWsHtml() + needsHtml() +
+      (hasFullFilters() ? ddHtml('area', 'Filter by state') + ddHtml('grp', 'Filter by category') : '') + toolsWsHtml() + needsHtml() +
       '<span class="grow num">' + rows.length + ' of ' + all.length + ' leads</span></div>' +
       '<div class="tools-p"><div class="tp-row"><span class="num">' + rows.length + ' of ' + all.length + ' leads</span>' +
       '<button type="button" class="fbtn" id="fbtn" data-fopen aria-label="Filters' + (activeFilters().length ? ', ' + activeFilters().length + ' active' : '') + '" aria-haspopup="dialog" aria-expanded="' + fd.open + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Filters<i class="fb-n" id="fbn">' + (activeFilters().length || '') + '</i></button></div>' +
@@ -430,8 +435,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /* ---------- Dropdowns ---------- */
   const DD: Record<DdId, { all: string; search?: string }> = {
-    area: { all: 'All areas', search: 'Search areas' },
-    grp: { all: 'All industries' },
+    area: { all: 'All states', search: 'Search states' },
+    grp: { all: 'All categories', search: 'Search categories' },
     cat: { all: 'All categories', search: 'Search ' + CATS.length.toLocaleString() + ' categories' },
   };
   function ddCurrent(id: DdId): string {
@@ -453,7 +458,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     let items: DdItem[];
     if (id === 'area') {
       pool.forEach((l) => {
-        if (l.area) m[l.area] = (m[l.area] || 0) + 1;
+        if (l.st) m[l.st] = (m[l.st] || 0) + 1;
       });
       items = Object.keys(m).filter((a) => !ql || a.toLowerCase().indexOf(ql) > -1).map((a) => ({ v: a, l: a, sub: plural(m[a]), n: m[a], w: 0, zero: false }));
       items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
@@ -462,7 +467,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         if (l.grp > -1) m[l.grp] = (m[l.grp] || 0) + 1;
       });
       items = GROUPS.map((g, i) => ({ v: String(i), l: g, sub: plural(m[i] || 0), n: m[i] || 0, w: 0, zero: !m[i] }))
-        .filter((x) => !ql || x.l.toLowerCase().indexOf(ql) > -1);
+        .filter((x) => (x.n > 0 || ddCurrent('grp') === x.v) && (!ql || x.l.toLowerCase().indexOf(ql) > -1));
       items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
     } else {
       pool.forEach((l) => {
@@ -479,14 +484,16 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     }
     return { items: items.slice(0, 50), total: items.length };
   }
-  function optHtml(attr: string, v: string, l: string, sub: string, sel: boolean, zero?: boolean, icon?: string): string {
-    return '<button type="button" class="opt' + (zero ? ' zero' : '') + '" role="option" ' + attr + '="' + esc(v) + '" aria-selected="' + sel + '">' + (icon || '') + '<span class="ol"><span>' + esc(l) + '</span>' + (sub ? '<span class="sm">' + esc(sub) + '</span>' : '') + '</span>' + CHECK + '</button>';
+  function optHtml(attr: string, v: string, l: string, sub: string, sel: boolean, zero?: boolean, icon?: string, count?: string): string {
+    return '<button type="button" class="opt' + (zero ? ' zero' : '') + '" role="option" ' + attr + '="' + esc(v) + '" aria-selected="' + sel + '">' + (icon || '') + '<span class="ol"><span>' + esc(l) + '</span>' + (sub ? '<span class="sm">' + esc(sub) + '</span>' : '') + '</span>' + (count ? '<span class="oc">' + esc(count) + '</span>' : '') + CHECK + '</button>';
   }
   function ddListHtml(id: DdId, q: string): string {
     const r = ddItems(id, q);
     const cur = ddCurrent(id);
     const d = DD[id];
-    let h = (d.all && !q.trim() ? optHtml('data-v', '', d.all, '', cur === '') : '') + r.items.map((it) => optHtml('data-v', it.v, it.l, it.sub, cur === it.v, it.zero)).join('');
+    /* States and categories show their lead count beside the name; the rest keep it underneath. */
+    const beside = id === 'area' || id === 'grp';
+    let h = (d.all && !q.trim() ? optHtml('data-v', '', d.all, '', cur === '') : '') + r.items.map((it) => optHtml('data-v', it.v, it.l, beside ? '' : it.sub, cur === it.v, it.zero, undefined, beside ? it.sub : '')).join('');
     h = h.replace(/data-v=/g, 'data-ddopt="' + id + '" data-v=');
     if (!r.items.length) h += '<div class="sm nores">No match found.</div>';
     else if (r.total > r.items.length) h += '<div class="sm nores">Showing ' + r.items.length + ' of ' + r.total + '. Type to narrow down.</div>';
@@ -554,7 +561,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     state.showDetail = false;
     state.q = state.area = state.cat = '';
     state.grp = '';
-    state.need = [];
+    state.need = defaultNeed();
     state.page = 0;
     state.open = '';
     el<HTMLInputElement>('gq').value = '';
@@ -682,7 +689,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
   function activeFilters(): [string, string][] {
     const a: [string, string][] = [];
-    if (state.area && hasFullFilters()) a.push(['area', toTitleCase(state.area)]);
+    if (state.area && hasFullFilters()) a.push(['area', state.area]);
+    if (state.grp !== '' && hasFullFilters()) a.push(['grp', GROUPS[Number(state.grp)]]);
     if (state.cat && hasFullFilters()) a.push(['cat', catLabel(state.cat)]);
     state.need.forEach((k) => {
       a.push(['need:' + k, 'Has ' + needLabel(k).toLowerCase()]);
@@ -754,7 +762,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         (on ? '<input class="field" id="fd-q" type="search" placeholder="' + esc(DD[id].search ?? '') + '" aria-label="' + esc(title) + '" value="' + esc(fd.q) + '"><div class="opts fd-list" id="fd-list" role="listbox">' + ddListHtml(id, fd.q) + '</div>' : '') + '</div>';
     }
     d.innerHTML = '<div class="fd-h"><h2>Filters</h2><button type="button" class="fd-x" data-fdclose aria-label="Close filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
-      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? acc('area', 'Area') + acc('cat', 'Category') : '') + '</div>' +
+      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? acc('area', 'State') + acc('grp', 'Category') : '') + '</div>' +
       '<div class="fd-f">' + (act ? '<button type="button" class="btn" data-fdclear>Clear all</button>' : '') + '<button type="button" class="btn primary" data-fdclose>Show ' + plural(n) + '</button></div>';
   }
   function openDrawer(): void {
