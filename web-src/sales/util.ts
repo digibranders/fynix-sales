@@ -109,3 +109,25 @@ export function shiftM(key: string, d: number): string {
 export function has(o: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(o, key);
 }
+
+/** Indian states and union territories, as Google writes them in an address. */
+const INDIAN_STATES: readonly string[] = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala',
+  'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
+  'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
+  'Ladakh', 'Lakshadweep', 'Puducherry',
+];
+const STATE_BY_LOWER: Record<string, string> = Object.fromEntries(INDIAN_STATES.map((n) => [n.toLowerCase(), n]));
+
+/**
+ * The state a lead is in. It comes from the lead's own State when there is one; otherwise from an Indian address
+ * ("..., Pune, Maharashtra 411038, India"), and only when what is found really is a state. Empty when unknown.
+ */
+export function stateOf(state: string, address: string): string {
+  const own = (state || '').trim();
+  if (own) return STATE_BY_LOWER[own.toLowerCase()] ?? own;
+  const parts = (address || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2 || parts[parts.length - 1].toLowerCase() !== 'india') return '';
+  const found = parts[parts.length - 2].replace(/\s*\d{6}\s*$/, '').trim().toLowerCase();
+  return STATE_BY_LOWER[found] ?? '';
+}

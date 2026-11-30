@@ -1017,3 +1017,5 @@ textarea:hover{border-color:var(--faint)}
 .msg-body{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.55}
 .nrow .ol .sm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .m-head h2{overflow-wrap:anywhere}
+.opt .oc{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;flex:none}
+.opt .oc + .ck{margin-left:0}

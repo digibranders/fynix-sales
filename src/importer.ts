@@ -184,8 +184,8 @@ export function parseLeadsCsv(text: string): ParseResult {
     const keywords = field(row, 'Keywords', 'keywords', 'Keyword', 'keyword');
     const linkedinUrl = field(row, 'Linkedin Url', 'linkedin_url', 'LinkedIn Url', 'Linkedin URL Public', 'Linkedin', 'LinkedIn');
     const country = field(row, 'Country', 'country');
-    const stateVal = field(row, 'State', 'state');
     const complete = asRecord(json(field(row, 'complete_address')));
+    const stateVal = field(row, 'State', 'state') || lastPart(String(complete['state'] ?? ''));
     const borough = lastPart(String(complete['borough'] ?? ''));
     const parsedCity = lastPart(String(complete['city'] ?? '')) || field(row, 'city', 'City');
     const city = parsedCity || borough;
