@@ -830,7 +830,7 @@ textarea:hover{border-color:var(--faint)}
   .tablewrap{border-top:0;overflow:visible}
   table,tbody{display:block;min-width:0}
   thead{display:none}
-  tbody tr{display:grid;grid-template-columns:28px minmax(0,1fr) auto;grid-template-areas:"sr name act" ". area act";
+  tbody tr{display:grid;grid-template-columns:28px minmax(0,1fr) auto;grid-template-areas:"sr name act";
     gap:3px 8px;padding:14px 0;border-bottom:1px solid var(--line);align-items:center}
   td{display:block;height:auto;border:0;padding:0!important}
   .c-sr{grid-area:sr;align-self:start;padding-top:2px!important}

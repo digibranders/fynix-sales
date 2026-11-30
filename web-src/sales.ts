@@ -375,7 +375,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     } else {
       const tableHead = isScale()
         ? '<thead><tr><th class="sr">Sr. no</th><th>Person</th><th>Company</th><th>Job Title</th><th>Personal Number</th><th></th></tr></thead>'
-        : '<thead><tr><th class="sr">Sr. no</th><th>Brand</th><th>Area</th><th></th></tr></thead>';
+        : '<thead><tr><th class="sr">Sr. no</th><th>Brand</th><th></th></tr></thead>';
 
       const rowsHtml = slice.map((l, n) => {
         if (isScale()) {
@@ -393,7 +393,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         return '<tr class="lead-row" data-assign="' + l.id + '" style="cursor:pointer">' +
           '<td class="sr num c-sr">' + (state.page * PAGE + n + 1) + '</td>' +
           '<td class="c-name"><div class="name">' + esc(toTitleCase(l.name)) + '</div>' + alsoHtml(l) + '</td>' +
-          '<td class="c-area">' + (l.area ? esc(toTitleCase(l.area)) : '<span class="dash">—</span>') + (l.city ? '<div class="sm">' + esc(toTitleCase(l.city)) + '</div>' : '') + '</td>' +
           '<td class="r c-act"><button class="btn xs assign" data-assign="' + l.id + '" aria-label="Review and assign ' + esc(toTitleCase(l.name)) + '">Assign</button></td>' +
         '</tr>';
       }).join('');
@@ -699,7 +698,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
   function infoRows(): Lead[] {
     return open_().filter((l) => {
-      return (!state.area || l.area === state.area) && (state.grp === '' || l.grp === state.grp) && (!state.cat || l.cat === state.cat) && needOk(l) && matchQ(l);
+      return (!state.area || l.st === state.area) && (state.grp === '' || l.grp === state.grp) && (!state.cat || l.cat === state.cat) && needOk(l) && matchQ(l);
     });
   }
   function updateFilterBadge(): void {
