@@ -17,12 +17,22 @@ describe('the state of a lead', () => {
     assert.equal(stateOf('', 'Lane 4, Pune, Maharashtra, India'), 'Maharashtra');
   });
 
-  it('leaves it empty when the address does not clearly name a state', () => {
+  it('finds a state named in the address even without the country', () => {
+    assert.equal(stateOf('', 'Near the old mill, Pune, Maharashtra 411038'), 'Maharashtra');
+    assert.equal(stateOf('', 'Andheri West, Mumbai, Maharashtra 400053'), 'Maharashtra');
+  });
+
+  it('falls back to a well-known city, from the address or the city field', () => {
+    assert.equal(stateOf('', 'Kothrud, Pune, India'), 'Maharashtra');
+    assert.equal(stateOf('', '', 'Bengaluru'), 'Karnataka');
+    assert.equal(stateOf('', 'Connaught Place, New Delhi 110001'), 'Delhi');
+  });
+
+  it('leaves it empty when nothing names a state', () => {
     assert.equal(stateOf('', ''), '');
-    assert.equal(stateOf('', 'Pune'), '');
-    assert.equal(stateOf('', 'Kothrud, Pune, India'), '', 'a city is not a state');
+    assert.equal(stateOf('', 'Somewhere'), '');
     assert.equal(stateOf('', '5th Avenue, New York, NY 10001, USA'), '');
-    assert.equal(stateOf('', 'Near the old mill, Pune, Maharashtra 411038'), '', 'no country, so it is not trusted');
+    assert.equal(stateOf('', 'Punjab National Bank Road, Smalltown'), '');
   });
 });
 

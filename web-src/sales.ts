@@ -128,7 +128,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     r.personalNumber = r.personalNumber || '';
     r.keywords = r.keywords || '';
     r.linkedin = r.linkedin || '';
-    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1, st: stateOf(r.state || '', r.addr || '') });
+    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1, st: stateOf(r.state || '', r.addr || '', r.city || '') });
   }
   const LEADS: Lead[] = DATA.leads.map(prepLead);
 
