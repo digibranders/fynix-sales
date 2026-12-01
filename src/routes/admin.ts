@@ -76,6 +76,12 @@ export const leadsQuery = z.object({
   category: category.optional(),
   q: z.string().trim().max(100).default(''),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
+  /** Comma-separated contact details a lead must have: phone, email, website. */
+  has: z
+    .string()
+    .max(40)
+    .default('')
+    .transform((v) => v.split(',').map((x) => x.trim()).filter((x): x is 'phone' | 'email' | 'website' => x === 'phone' || x === 'email' || x === 'website')),
 });
 
 interface WorkspaceRow {
@@ -217,6 +223,9 @@ export async function loadLeads(db: Db, query: LeadsQuery, scope: Category[] | n
     const like = `%${query.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     params.push(like, like, like);
   }
+  if (query.has.includes('phone')) filters.push("(l.phone <> '' OR l.personal_number <> '')");
+  if (query.has.includes('email')) filters.push("l.emails NOT IN ('', '[]')");
+  if (query.has.includes('website')) filters.push("l.website <> ''");
   const where = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
   const total = await claimCount(db, `SELECT COUNT(*) AS n FROM leads l JOIN lists s ON s.id = l.list_id ${where}`, params);
   const rows = await all<{

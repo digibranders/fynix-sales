@@ -58,7 +58,7 @@ const S: PageState = {
   cat: 'all',
   modal: null,
   form: { m: null, drawer: null },
-  leads: { q: '', page: 1, res: null, loading: false },
+  leads: { q: '', page: 1, res: null, loading: false, has: [] },
   drawerId: null,
   listConfirm: null,
   userConfirm: null,
@@ -319,13 +319,26 @@ function serviceColumns(): { key: string; name: string }[] {
     });
   return cols;
 }
+type Contact = 'phone' | 'email' | 'website';
+/** The contact details an admin can require, by category: Scale people are reached by phone; Reach stores by phone, email or website. */
+function contactOptions(): { key: Contact; label: string }[] {
+  const all: { key: Contact; label: string }[] = [{ key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email' }, { key: 'website', label: 'Website' }];
+  return S.cat === 'scale' ? all.slice(0, 1) : all;
+}
+function activeHas(): Contact[] {
+  const ok = contactOptions().map((o) => o.key);
+  return S.leads.has.filter((k) => ok.indexOf(k) > -1);
+}
 function vLeads(): string {
   const cols = serviceColumns();
   const st = S.leads;
   const res = st.res;
   const isScale = S.cat === 'scale';
   let h = head('All leads', 'Who owns each lead, per service');
-  h += '<div class="sb"><label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input id="lq" type="search" placeholder="Search leads" value="' + esc(st.q) + '" aria-label="Search leads"></label></div>';
+  h += '<div class="sb"><label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input id="lq" type="search" placeholder="Search leads" value="' + esc(st.q) + '" aria-label="Search leads"></label>' +
+    '<div class="lhas" role="group" aria-label="Must have"><span class="muted">Must have</span>' +
+    contactOptions().map((o) => '<button type="button" class="lh' + (activeHas().indexOf(o.key) > -1 ? ' on' : '') + '" data-lhas="' + o.key + '" aria-pressed="' + (activeHas().indexOf(o.key) > -1) + '">' + o.label + '</button>').join('') +
+    '</div></div>';
   if (!res) return h + '<div class="tw"><div class="empty">Loading</div></div>';
   const leadHead = isScale ? '<th>Person</th><th>Company</th><th>Job Title</th>' : S.cat === 'all' ? '<th>Lead</th><th>Company / Area</th><th>Category</th>' : '<th>Store</th><th>Area</th>';
   h +=
@@ -368,9 +381,10 @@ function loadLeads(keepFocus?: boolean): void {
   const st = S.leads;
   const q = st.q;
   const page = st.page;
-  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&page=' + page)
+  const has = activeHas().join(',');
+  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&has=' + has + '&page=' + page)
     .then((res) => {
-      if (q !== S.leads.q || page !== S.leads.page) return;
+      if (q !== S.leads.q || page !== S.leads.page || has !== activeHas().join(',')) return;
       S.leads.res = res;
       if (S.view === 'leads') render(keepFocus);
     })
@@ -1475,6 +1489,17 @@ document.addEventListener('click', (e) => {
     S.report.m = m;
     S.report.y = y;
     render();
+    return;
+  }
+  if ((c = hit('[data-lhas]'))) {
+    const k = c.dataset['lhas'];
+    if (k !== 'phone' && k !== 'email' && k !== 'website') return;
+    const i = S.leads.has.indexOf(k);
+    if (i > -1) S.leads.has.splice(i, 1);
+    else S.leads.has.push(k);
+    S.leads.page = 1;
+    render();
+    loadLeads();
     return;
   }
   if ((c = hit('[data-lpage]'))) {

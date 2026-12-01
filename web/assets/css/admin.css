@@ -107,6 +107,10 @@ tbody tr.click:hover{background:var(--hover)}
 .dotl i{width:7px;height:7px;border-radius:50%;background:var(--good)}
 .dotl.off i{background:var(--faint)}
 .sb{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.lhas{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lh{border:1px solid var(--line2);background:#fff;border-radius:9px;height:36px;padding:0 13px;font-weight:500;color:var(--muted)}
+.lh:hover{background:var(--hover)}
+.lh.on{background:var(--sel);color:var(--fg);border-color:var(--fg)}
 .search{flex:1;min-width:200px;display:flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:9px;padding:0 12px;height:36px}
 .search svg{width:15px;height:15px;fill:none;stroke:var(--faint);stroke-width:2;stroke-linecap:round}
 .search input{border:0;outline:0;flex:1;min-width:0;background:none}
