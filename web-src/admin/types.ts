@@ -290,6 +290,8 @@ export interface LeadsState {
   page: number;
   res: LeadsPage | null;
   loading: boolean;
+  /** Contact details a lead must have to be listed. */
+  has: ('phone' | 'email' | 'website')[];
 }
 
 export interface PageState {

@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
-import { openDb } from '../src/db.js';
+import { openDb, run } from '../src/db.js';
 import { sampleScaleCsv, seedDatabase } from '../src/seed.js';
 import { parseLeadsCsv } from '../src/importer.js';
 
@@ -95,5 +95,23 @@ describe('Scale B2B leads data & views', () => {
     assert.equal(karun['company'], 'WeRoute Solutions');
     assert.equal(karun['jobTitle'], 'Co-Founder');
     assert.equal(karun['personalNumber'], '+91 98201 12345');
+  });
+
+  it('lets the admin list only leads that have a phone, email or website', async () => {
+    const aarav = await login('aarav@fynix.test');
+    const names = async (qs: string): Promise<string[]> => {
+      const res = await call(aarav, 'GET', '/api/admin/leads?category=scale&q=Karun' + qs);
+      assert.equal(res.status, 200);
+      return (res.body['leads'] as Array<{ name: string }>).map((l) => l.name);
+    };
+    assert.deepEqual(await names('&has=phone,email,website'), ['Karun Paruthi']);
+    await run(db, "UPDATE leads SET phone = '', personal_number = '' WHERE name = 'Karun Paruthi'");
+    assert.deepEqual(await names('&has=phone'), [], 'no phone at all');
+    assert.deepEqual(await names('&has=email'), ['Karun Paruthi']);
+    await run(db, "UPDATE leads SET emails = '[]', website = '' WHERE name = 'Karun Paruthi'");
+    assert.deepEqual(await names('&has=email'), []);
+    assert.deepEqual(await names('&has=website'), []);
+    assert.deepEqual(await names(''), ['Karun Paruthi'], 'no filter lists everyone');
+    assert.deepEqual(await names('&has=bogus'), ['Karun Paruthi'], 'unknown details are ignored');
   });
 });
