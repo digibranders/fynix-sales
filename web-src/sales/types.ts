@@ -179,6 +179,8 @@ export interface AppState {
   grp: number | '';
   cat: string;
   need: string[];
+  /** Details a lead must NOT have (Reach only), e.g. leads without a website. */
+  without: string[];
   /** Which dropdown or popup is open ('' for none). */
   open: string;
   sort: string;
@@ -205,6 +207,7 @@ export interface FilterDrawerState {
   sec: DdId | '';
   q: string;
   needOpen: boolean;
+  withoutOpen: boolean;
 }
 
 export interface DdItem {
