@@ -156,7 +156,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /** The word for a stage as it shows on screen is SL(); STAGES, ALLSTAGES and PAGE live in sales/consts.ts. */
   const state: AppState = {
-    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), open: '', sort: 'rev', page: 0,
+    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: [], open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
     kpiPeriod: 'month', read: {}, modal: null,
   };
@@ -561,6 +561,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     state.q = state.area = state.cat = '';
     state.grp = '';
     state.need = defaultNeed();
+    state.without = [];
     state.page = 0;
     state.open = '';
     el<HTMLInputElement>('gq').value = '';
@@ -647,14 +648,15 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   })();
 
   /* ---------- Filters drawer (phone) ---------- */
-  const fd: FilterDrawerState = { open: false, sec: '', q: '', needOpen: true };
+  const fd: FilterDrawerState = { open: false, sec: '', q: '', needOpen: true, withoutOpen: false };
   function hasField(l: Lead, k: string): boolean {
     if (k === 'web') return !!safeUrl(l.web);
     if (k === 'phone') return !!(l.personalNumber || l.phone);
     return !!(l.email && l.email.length);
   }
   function needOk(l: Lead): boolean {
-    return state.need.every((k) => hasField(l, k) || !needChoices().some((n) => n[0] === k));
+    return state.need.every((k) => hasField(l, k) || !needChoices().some((n) => n[0] === k)) &&
+      state.without.every((k) => !hasField(l, k) || !needChoices().some((n) => n[0] === k));
   }
   /* The "Must have" details a person can filter by. Scale leads are found by their company, so Website is not offered. */
   function needChoices(): readonly (readonly [string, string])[] {
@@ -675,7 +677,20 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function toggleNeed(k: string): void {
     const i = state.need.indexOf(k);
     if (i > -1) state.need.splice(i, 1);
-    else state.need.push(k);
+    else {
+      state.need.push(k);
+      state.without = state.without.filter((x) => x !== k);
+    }
+    state.page = 0;
+  }
+  /* "Without" is Reach only, and a detail cannot be both required and excluded, so picking one clears the other. */
+  function toggleWithout(k: string): void {
+    const i = state.without.indexOf(k);
+    if (i > -1) state.without.splice(i, 1);
+    else {
+      state.without.push(k);
+      state.need = state.need.filter((x) => x !== k);
+    }
     state.page = 0;
   }
   function clearFilter(id: string): void {
@@ -683,6 +698,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       const k = id.slice(5);
       const i = state.need.indexOf(k);
       if (i > -1) state.need.splice(i, 1);
+      state.page = 0;
+    } else if (id.indexOf('no:') === 0) {
+      state.without = state.without.filter((x) => x !== id.slice(3));
       state.page = 0;
     } else if (isDdId(id)) ddSet(id, '');
   }
@@ -693,6 +711,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (state.cat && hasFullFilters()) a.push(['cat', catLabel(state.cat)]);
     state.need.forEach((k) => {
       a.push(['need:' + k, 'Has ' + needLabel(k).toLowerCase()]);
+    });
+    state.without.forEach((k) => {
+      a.push(['no:' + k, 'No ' + needLabel(k).toLowerCase()]);
     });
     return a;
   }
@@ -712,7 +733,11 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function needsHtml(): string {
     return '<div class="needs" role="group" aria-label="Must have"><span class="sm muted">Must have</span>' + needChoices().map((n) => {
       return '<button type="button" class="need" data-need="' + n[0] + '" aria-pressed="' + (state.need.indexOf(n[0]) > -1) + '">' + NEED_ICON[n[0]] + '<span>' + n[1] + '</span></button>';
-    }).join('') + '</div>';
+    }).join('') + '</div>' + (hasFullFilters()
+      ? '<div class="needs" role="group" aria-label="Without"><span class="sm muted">Without</span>' + needChoices().map((n) => {
+        return '<button type="button" class="need" data-without="' + n[0] + '" aria-pressed="' + (state.without.indexOf(n[0]) > -1) + '">' + NEED_ICON[n[0]] + '<span>No ' + n[1].toLowerCase() + '</span></button>';
+      }).join('') + '</div>'
+      : '');
   }
   /* Phone drawer: "Must have" is an open list with a tick box and a count per detail. */
   /* Update the open drawer in place (tick boxes, summary, button) so nothing in it flashes or jumps. */
@@ -727,6 +752,15 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (v) {
       const picked = needChoices().filter((n) => state.need.indexOf(n[0]) > -1);
       v.textContent = picked.length ? picked.map((n) => n[1]).join(', ') : 'Any';
+    }
+    needChoices().forEach((n) => {
+      const b = d.querySelector('[data-withoutopt="' + n[0] + '"]');
+      if (b) b.setAttribute('aria-checked', state.without.indexOf(n[0]) > -1 ? 'true' : 'false');
+    });
+    const wv = d.querySelector('[data-fdwithout] .v');
+    if (wv) {
+      const out = needChoices().filter((n) => state.without.indexOf(n[0]) > -1);
+      wv.textContent = out.length ? out.map((n) => 'No ' + n[1].toLowerCase()).join(', ') : 'Any';
     }
     const cta = d.querySelector('.fd-f .primary');
     if (cta) cta.textContent = 'Show ' + plural(infoRows().length);
@@ -750,6 +784,16 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdneed aria-expanded="' + on + '"><span><b>Must have</b><span class="v">' + (picked.length ? esc(picked.map((n) => n[1]).join(', ')) : 'Any') + '</span></span>' + CHEV + '</button>' +
       (on ? '<div class="opts" role="listbox" aria-multiselectable="true">' + rows + '</div>' : '') + '</div>';
   }
+  function withoutDrawerHtml(): string {
+    const pool = open_();
+    const out = needChoices().filter((n) => state.without.indexOf(n[0]) > -1);
+    const rows = needChoices().map((n) => {
+      const c = pool.filter((l) => !hasField(l, n[0])).length;
+      return '<button type="button" class="opt nopt" role="checkbox" aria-checked="' + (state.without.indexOf(n[0]) > -1) + '" data-withoutopt="' + n[0] + '"><span class="nic">' + NEED_ICON[n[0]] + '</span><span class="ol"><span>No ' + n[1].toLowerCase() + '</span><span class="sm">' + plural(c) + '</span></span><span class="cbx" aria-hidden="true"></span></button>';
+    }).join('');
+    return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdwithout aria-expanded="' + fd.withoutOpen + '"><span><b>Without</b><span class="v">' + (out.length ? esc(out.map((n) => 'No ' + n[1].toLowerCase()).join(', ')) : 'Any') + '</span></span>' + CHEV + '</button>' +
+      (fd.withoutOpen ? '<div class="opts" role="listbox" aria-multiselectable="true">' + rows + '</div>' : '') + '</div>';
+  }
   function renderDrawer(): void {
     const d = document.getElementById('fdrawer');
     if (!d) return;
@@ -761,7 +805,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         (on ? '<input class="field" id="fd-q" type="search" placeholder="' + esc(DD[id].search ?? '') + '" aria-label="' + esc(title) + '" value="' + esc(fd.q) + '"><div class="opts fd-list" id="fd-list" role="listbox">' + ddListHtml(id, fd.q) + '</div>' : '') + '</div>';
     }
     d.innerHTML = '<div class="fd-h"><h2>Filters</h2><button type="button" class="fd-x" data-fdclose aria-label="Close filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
-      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? acc('area', 'State') + acc('grp', 'Category') : '') + '</div>' +
+      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? withoutDrawerHtml() + acc('area', 'State') + acc('grp', 'Category') : '') + '</div>' +
       '<div class="fd-f">' + (act ? '<button type="button" class="btn" data-fdclear>Clear all</button>' : '') + '<button type="button" class="btn primary" data-fdclose>Show ' + plural(n) + '</button></div>';
   }
   function openDrawer(): void {
@@ -770,6 +814,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     fd.sec = '';
     fd.q = '';
     fd.needOpen = true;
+    fd.withoutOpen = state.without.length > 0;
     renderDrawer();
     const d = el('fdrawer');
     d.setAttribute('aria-hidden', 'false');
@@ -821,6 +866,19 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       renderDrawer();
       return;
     }
+    if (closestOf(e, '[data-fdwithout]')) {
+      fd.withoutOpen = !fd.withoutOpen;
+      renderDrawer();
+      return;
+    }
+    const wo = closestOf(e, '[data-withoutopt]');
+    if (wo) {
+      toggleWithout(ds(wo, 'withoutopt'));
+      refineInfo();
+      updateFilterBadge();
+      syncDrawerNeeds();
+      return;
+    }
     const no = closestOf(e, '[data-needopt]');
     if (no) {
       toggleNeed(ds(no, 'needopt'));
@@ -845,6 +903,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       state.cat = '';
       state.grp = '';
       state.need = [];
+      state.without = [];
       state.page = 0;
       refineInfo();
       updateFilterBadge();
@@ -2261,6 +2320,12 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const nd = closestOf(e, '[data-need]');
     if (nd) {
       toggleNeed(ds(nd, 'need'));
+      refineInfo();
+      return;
+    }
+    const wd = closestOf(e, '[data-without]');
+    if (wd) {
+      toggleWithout(ds(wd, 'without'));
       refineInfo();
       return;
     }

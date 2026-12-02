@@ -535,6 +535,7 @@ button.qsec[aria-expanded="true"] .chev{transform:rotate(180deg)}
 .need em{font-style:normal;font-size:11.5px;opacity:.6;font-variant-numeric:tabular-nums}
 .need[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--ink-fg)}
 .fd-acc[data-fdneed][aria-expanded="true"] .chev{transform:rotate(180deg)}
+.fd-acc[data-fdwithout][aria-expanded="true"] .chev{transform:rotate(180deg)}
 .fd-sec .opts{margin-top:6px}
 .nopt{justify-content:flex-start;gap:12px}
 @keyframes rows-in{from{opacity:.25;transform:translateY(5px)}to{opacity:1;transform:none}}
