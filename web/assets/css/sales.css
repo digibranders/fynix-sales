@@ -64,8 +64,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   .zr .gsearch{flex-basis:140px}
 }
 .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:-.01em;font-size:15px;margin-right:18px;color:#fff}
-.brand i{width:22px;height:22px;border-radius:6px;background:#3b5bdb;display:block;position:relative}
-.brand i::after{content:"";position:absolute;left:6px;top:5px;width:4px;height:12px;background:#fff;border-radius:1px;box-shadow:6px 4px 0 0 #fff}
+.brand i{width:22px;height:22px;border-radius:6px;background:#3b5bdb;display:grid;place-items:center}
+.brand i svg{width:12px;height:13px;fill:#fff}
 .tabs{display:flex;gap:4px}
 .tab{background:none;border:0;padding:0 14px;cursor:pointer;color:var(--nav-muted);height:36px;border-radius:7px;display:flex;align-items:center;gap:8px;font-weight:500}
 .tab:hover{color:#fff;background:var(--nav-hover)}
