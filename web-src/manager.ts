@@ -10,7 +10,6 @@ const ICON: Record<'team' | 'leads', string> = {
   team: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.5-3.2 2.8-4.8 5.5-4.8s5 1.6 5.5 4.8"/><path d="M15.5 5.6a3.1 3.1 0 0 1 0 5.8M17.5 14.5c1.7.6 2.7 2 3 4.5"/></svg>',
   leads: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-3.6 3.5-5.5 7-5.5s6.4 1.9 7 5.5"/></svg>',
 };
-const ACCOUNT_ICON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.6-3.4 3.4-5.2 7-5.2s6.4 1.8 7 5.2"/></svg>';
 const SEARCH = '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>';
 
 type CategoryFilter = Category | 'all';
@@ -129,9 +128,11 @@ function nav(): void {
   if (!bar.querySelector('.pill')) {
     bar.innerHTML =
       '<span class="pill" aria-hidden="true"></span>' +
-      order.map((v) => '<button type="button" data-view="' + v + '">' + (v === 'account' ? ACCOUNT_ICON : ICON[v]) + '<span class="tl">' + (v === 'account' ? 'Account' : names[v]) + '</span></button>').join('');
+      order.map((v) => '<button type="button" data-view="' + v + '">' + (v === 'account' ? '<span class="tab-av" id="tab-av" aria-hidden="true"></span>' : ICON[v]) + '<span class="tl">' + (v === 'account' ? 'Account' : names[v]) + '</span></button>').join('');
     window.setTimeout(() => bar.classList.add('ready'), 150);
   }
+  const tabAv = document.getElementById('tab-av');
+  if (tabAv) tabAv.textContent = d.me.ini;
   bar.style.setProperty('--i', String(order.indexOf(S.view as (typeof order)[number])));
   bar.querySelectorAll<HTMLElement>('button[data-view]').forEach((b) => {
     if (b.dataset['view'] === S.view) b.setAttribute('aria-current', 'page');

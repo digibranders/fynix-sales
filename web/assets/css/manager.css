@@ -266,3 +266,11 @@
   .team tr{padding:12px 0 14px}
   .team td[data-l="cat"],.team td[data-l="assigned"]{padding-bottom:9px}
 }
+
+/* Phone: the Account tab shows the manager's initials in a circle instead of a generic person icon. */
+.tab-av{display:none}
+@media (max-width:700px){
+  .bottom .tab-av{display:flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;background:#111318;color:#fff;font-size:9.5px;font-weight:600;letter-spacing:.02em;line-height:1;box-shadow:0 0 0 1.5px transparent;transition:box-shadow .3s ease,background-color .3s ease}
+  .bottom button[aria-current="page"] .tab-av{background:var(--accent);box-shadow:0 0 0 1.5px var(--accent),0 0 0 3.5px rgba(59,91,219,.22)}
+  :root[data-theme="dark"] .bottom .tab-av{background:#2a3446}
+}
