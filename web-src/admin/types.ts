@@ -177,6 +177,11 @@ export interface LeadRow {
 }
 
 /** GET /api/admin/leads */
+export interface MainCategories {
+  categories: { label: string; count: number }[];
+  untagged: number;
+}
+
 export interface LeadsPage {
   total: number;
   page: number;
@@ -294,6 +299,10 @@ export interface LeadsState {
   loading: boolean;
   /** Contact details a lead must have to be listed. */
   has: ('phone' | 'email' | 'website')[];
+  /** The main category being shown ('' for all, MAIN_NONE for leads without one). */
+  main: string;
+  /** The main categories in use, for the filter; null until loaded. */
+  mains: MainCategories | null;
 }
 
 export interface PageState {

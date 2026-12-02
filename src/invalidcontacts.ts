@@ -63,7 +63,7 @@ export async function syncInvalidContacts(db: Db, leadId: string, byUserId: stri
 export type ListExportKind = 'invalid' | 'clean';
 
 const HEADER = [
-  'name', 'place_id', 'category', 'area', 'city', 'address', 'phone', 'website', 'emails', 'whatsapp',
+  'name', 'place_id', 'main_category', 'category', 'area', 'city', 'address', 'phone', 'website', 'emails', 'whatsapp',
   'company', 'job_title', 'personal_number', 'keywords', 'linkedin_url', 'country', 'state', 'social_links',
 ];
 
@@ -80,6 +80,7 @@ interface ExportRow {
   external_id: string;
   name: string;
   google_category: string;
+  main_category: string;
   area: string;
   city: string;
   address: string;
@@ -112,7 +113,7 @@ interface ExportRow {
 export async function listCsv(db: Db, listId: string, kind: ListExportKind): Promise<string> {
   const rows = await all<ExportRow>(
     db,
-    `SELECT l.external_id, l.name, l.google_category, l.area, l.city, l.address, l.phone, l.website, l.emails, l.whatsapp, l.company,
+    `SELECT l.external_id, l.name, l.main_category, l.google_category, l.area, l.city, l.address, l.phone, l.website, l.emails, l.whatsapp, l.company,
             l.job_title, l.personal_number, l.keywords, l.linkedin_url, l.country, l.state, l.social_links,
             l.invalid_phone, l.invalid_personal, l.invalid_emails, l.phone_invalid_at, l.email_invalid_at,
             pu.name AS phone_by, eu.name AS email_by
@@ -128,7 +129,7 @@ export async function listCsv(db: Db, listId: string, kind: ListExportKind): Pro
     const phoneBad = r.phone_invalid_at !== null;
     const emailBad = r.email_invalid_at !== null;
     const base = [
-      r.name, r.external_id, r.google_category, r.area, r.city, r.address,
+      r.name, r.external_id, r.main_category, r.google_category, r.area, r.city, r.address,
       kind === 'invalid' && phoneBad ? r.invalid_phone : r.phone,
       r.website,
       kind === 'invalid' && emailBad ? joined(r.invalid_emails) : joined(r.emails),
