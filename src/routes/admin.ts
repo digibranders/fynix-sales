@@ -72,6 +72,8 @@ const targetsBody = z.object({
   meetings: z.number().int().min(0).max(10_000).optional(),
   won: z.number().int().min(0).max(10_000),
 });
+/** Leads per page on the superadmin All leads list. */
+const ADMIN_LEADS_PAGE = 20;
 export const leadsQuery = z.object({
   category: category.optional(),
   q: z.string().trim().max(100).default(''),
@@ -543,7 +545,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
 
   app.get('/api/admin/leads', async (request) => {
     superadmin(request);
-    return loadLeads(db, leadsQuery.parse(request.query), null);
+    return loadLeads(db, leadsQuery.parse(request.query), null, ADMIN_LEADS_PAGE);
   });
 
   app.put<{ Params: { leadId: string; workspaceId: string } }>('/api/admin/leads/:leadId/owners/:workspaceId', async (request) => {
