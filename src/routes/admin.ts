@@ -23,6 +23,7 @@ import { xlsxToCsv } from '../xlsx.js';
 import { inviteEmail } from '../mailer.js';
 import { loadAnnouncements } from '../announcements.js';
 import { loadPersonCoupons } from '../coupons.js';
+import { listCsv } from '../invalidcontacts.js';
 
 const category = z.enum(CATEGORIES);
 
@@ -319,6 +320,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
       createdAt: l.created_at,
       archived: l.archived_at !== null,
       leadCount: await claimCount(db, 'SELECT COUNT(*) AS n FROM leads WHERE list_id = ?', [l.id]),
+      invalidCount: await claimCount(db, 'SELECT COUNT(*) AS n FROM leads WHERE list_id = ? AND (phone_invalid_at IS NOT NULL OR email_invalid_at IS NOT NULL)', [l.id]),
       assignedCount: await claimCount(db, 'SELECT COUNT(DISTINCT c.lead_id) AS n FROM claims c JOIN leads l ON l.id = c.lead_id WHERE l.list_id = ?', [l.id]),
       workspaceIds: (await all<{ workspace_id: string }>(db, 'SELECT workspace_id FROM workspace_lists WHERE list_id = ?', [l.id])).map((r) => r.workspace_id),
     })));
@@ -541,6 +543,19 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
       await logActivity(db, list.category, `${me.name} removed the ${list.name} list`, n > 0 ? `${n} assigned leads released` : CATEGORY_INFO[list.category].name);
     });
     return { ok: true };
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { kind?: string } }>('/api/admin/lists/:id/download', async (request, reply) => {
+    superadmin(request);
+    const kind = request.query.kind;
+    if (kind !== 'invalid' && kind !== 'clean') throw new HttpError(400, 'invalid_request', 'Choose invalid or clean.');
+    const list = await one<{ name: string }>(db, 'SELECT name FROM lists WHERE id = ?', [request.params.id]);
+    if (!list) throw new HttpError(404, 'not_found', 'That data does not exist.');
+    const slug = list.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'data';
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${slug}-${kind === 'invalid' ? 'invalid-numbers' : 'cleaned'}.csv"`)
+      .send(await listCsv(db, request.params.id, kind));
   });
 
   app.get('/api/admin/leads', async (request) => {

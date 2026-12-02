@@ -124,6 +124,15 @@ export const leads = pgTable(
     state: text('state').notNull().default(''),
     /** Every social profile link from the CSV, kept together as a JSON array and shown as one list. */
     socialLinks: text('social_links').notNull().default('[]'),
+    /** The phone numbers a salesperson marked Invalid Number, kept here when they are cleared from the lead. */
+    invalidPhone: text('invalid_phone').notNull().default(''),
+    invalidPersonal: text('invalid_personal').notNull().default(''),
+    invalidPhoneAt: ms('phone_invalid_at'),
+    invalidPhoneBy: text('phone_invalid_by').references(() => users.id, { onDelete: 'set null' }),
+    /** The email addresses a salesperson marked Invalid Email, kept the same way. */
+    invalidEmails: text('invalid_emails').notNull().default('[]'),
+    invalidEmailAt: ms('email_invalid_at'),
+    invalidEmailBy: text('email_invalid_by').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [unique('leads_list_external').on(t.listId, t.externalId), index('idx_leads_list').on(t.listId)],
 );

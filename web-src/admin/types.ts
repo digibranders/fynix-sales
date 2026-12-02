@@ -36,6 +36,8 @@ export interface LeadList {
   leadCount: number;
   /** How many of this data's leads are assigned to salespeople right now. */
   assignedCount: number;
+  /** Leads with a phone number or email a salesperson marked invalid. */
+  invalidCount: number;
   workspaceIds: string[];
 }
 
