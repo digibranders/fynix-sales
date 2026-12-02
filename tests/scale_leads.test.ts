@@ -7,6 +7,7 @@ import type { Db } from '../src/db.js';
 import { openDb, run } from '../src/db.js';
 import { sampleScaleCsv, seedDatabase } from '../src/seed.js';
 import { parseLeadsCsv } from '../src/importer.js';
+import { LEAD_COLUMNS } from '../src/domain.js';
 
 const PASSWORD = 'test-password-123';
 
@@ -113,5 +114,23 @@ describe('Scale B2B leads data & views', () => {
     assert.deepEqual(await names('&has=website'), []);
     assert.deepEqual(await names(''), ['Karun Paruthi'], 'no filter lists everyone');
     assert.deepEqual(await names('&has=bogus'), ['Karun Paruthi'], 'unknown details are ignored');
+  });
+
+  it('lists 20 leads per page for the admin, and the next page continues from there', async () => {
+    const aarav = await login('aarav@fynix.test');
+    const cols = LEAD_COLUMNS.filter((c) => c !== 'id' && c !== 'external_id').join(', ');
+    for (let n = 0; n < 12; n++) {
+      await run(db, `INSERT INTO leads (id, external_id, ${cols}) SELECT md5(random()::text || ?), md5(random()::text || ?), ${cols} FROM leads LIMIT 10`, [String(n), String(n)]);
+    }
+    const page1 = await call(aarav, 'GET', '/api/admin/leads?page=1');
+    assert.equal(page1.status, 200);
+    assert.equal(page1.body['pageSize'], 20);
+    const total = Number(page1.body['total']);
+    const first = page1.body['leads'] as Array<{ id: string }>;
+    assert.equal(first.length, Math.min(total, 20));
+    assert.ok(total > 20, 'there are enough leads to need a second page');
+    const page2 = (await call(aarav, 'GET', '/api/admin/leads?page=2')).body['leads'] as Array<{ id: string }>;
+    assert.ok(page2.length > 0);
+    assert.ok(page2.every((l) => !first.some((f) => f.id === l.id)), 'no lead repeats on the next page');
   });
 });
