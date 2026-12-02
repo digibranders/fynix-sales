@@ -137,9 +137,12 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return DATA.category !== 'scale' && DATA.me.category !== 'scale';
   }
 
-  /* On Reach the Phone filter starts ticked, since a lead without a phone number cannot be called. */
+  /* On Reach the list starts as leads with a phone number (a lead without one cannot be called) and no website. */
   function defaultNeed(): string[] {
     return hasFullFilters() ? ['phone'] : [];
+  }
+  function defaultWithout(): string[] {
+    return hasFullFilters() ? ['web'] : [];
   }
 
   /* Scale salespeople work in one place, so they are not offered a service switcher anywhere. */
@@ -156,7 +159,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /** The word for a stage as it shows on screen is SL(); STAGES, ALLSTAGES and PAGE live in sales/consts.ts. */
   const state: AppState = {
-    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: [], open: '', sort: 'rev', page: 0,
+    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
     kpiPeriod: 'month', read: {}, modal: null,
   };
@@ -561,7 +564,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     state.q = state.area = state.cat = '';
     state.grp = '';
     state.need = defaultNeed();
-    state.without = [];
+    state.without = defaultWithout();
     state.page = 0;
     state.open = '';
     el<HTMLInputElement>('gq').value = '';
