@@ -21,6 +21,8 @@ export interface ParsedLead {
   country: string;
   state: string;
   socialLinks: string[];
+  /** The main category column (for example "Fashion & apparel"); empty when the file has none. */
+  mainCategory: string;
 }
 
 export interface ParseResult {
@@ -225,6 +227,7 @@ export function parseLeadsCsv(text: string): ParseResult {
       country,
       state: stateVal,
       socialLinks: cleanLinks(field(row, 'Social Links', 'social_links', 'Socials', 'Social Media', 'Social')),
+      mainCategory: field(row, 'main_category', 'Main Category', 'main category').replace(/\s+/g, ' ').slice(0, 80),
     });
   }
   return { leads, skipped };

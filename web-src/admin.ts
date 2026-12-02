@@ -11,6 +11,7 @@ import type {
   InviteResult,
   LeadList,
   LeadsPage,
+  MainCategories,
   LinkInfo,
   ListCreateBody,
   ListImportResult,
@@ -58,7 +59,7 @@ const S: PageState = {
   cat: 'all',
   modal: null,
   form: { m: null, drawer: null },
-  leads: { q: '', page: 1, res: null, loading: false, has: [] },
+  leads: { q: '', page: 1, res: null, loading: false, has: [], main: '', mains: null },
   drawerId: null,
   listConfirm: null,
   userConfirm: null,
@@ -330,6 +331,34 @@ function activeHas(): Contact[] {
   const ok = contactOptions().map((o) => o.key);
   return S.leads.has.filter((k) => ok.indexOf(k) > -1);
 }
+const MAIN_NONE = '__none';
+/** The main-category dropdown; shown only once at least one lead has a main category. */
+function mainSelectHtml(): string {
+  const m = S.leads.mains;
+  if (!m || m.categories.length === 0) return '';
+  const opt = (v: string, label: string): string => '<option value="' + esc(v) + '"' + (S.leads.main === v ? ' selected' : '') + '>' + esc(label) + '</option>';
+  return '<label class="lsel"><span class="sr-only">Main category</span><select id="lmain" aria-label="Main category">' + opt('', 'All categories') +
+    m.categories.map((c) => opt(c.label, c.label + ' (' + c.count.toLocaleString('en-IN') + ')')).join('') +
+    (m.untagged > 0 ? opt(MAIN_NONE, 'Not tagged (' + m.untagged.toLocaleString('en-IN') + ')') : '') + '</select></label>';
+}
+/** Fetch the main categories for the current Scale/Reach/All choice; drop a stale pick that no longer exists. */
+function loadMains(): void {
+  const cat = S.cat;
+  api<MainCategories>('GET', '/api/admin/leads/categories' + (cat === 'all' ? '' : '?category=' + cat))
+    .then((m) => {
+      if (cat !== S.cat) return;
+      S.leads.mains = m;
+      /* With no category tagged at all the dropdown is hidden, so no choice may stay active behind it. */
+      const ok = S.leads.main === '' || (m.categories.length > 0 && ((S.leads.main === MAIN_NONE && m.untagged > 0) || m.categories.some((c) => c.label === S.leads.main)));
+      if (!ok) {
+        S.leads.main = '';
+        S.leads.page = 1;
+        loadLeads();
+      }
+      if (S.view === 'leads') render(true);
+    })
+    .catch(fail);
+}
 function vLeads(): string {
   const cols = serviceColumns();
   const st = S.leads;
@@ -337,6 +366,7 @@ function vLeads(): string {
   const isScale = S.cat === 'scale';
   let h = head('All leads', 'Who owns each lead, per service');
   h += '<div class="sb"><label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input id="lq" type="search" placeholder="Search leads" value="' + esc(st.q) + '" aria-label="Search leads"></label>' +
+    mainSelectHtml() +
     '<div class="lhas" role="group" aria-label="Must have"><span class="muted">Must have</span>' +
     contactOptions().map((o) => '<button type="button" class="lh' + (activeHas().indexOf(o.key) > -1 ? ' on' : '') + '" data-lhas="' + o.key + '" aria-pressed="' + (activeHas().indexOf(o.key) > -1) + '">' + o.label + '</button>').join('') +
     '</div></div>';
@@ -383,9 +413,10 @@ function loadLeads(keepFocus?: boolean): void {
   const q = st.q;
   const page = st.page;
   const has = activeHas().join(',');
-  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&has=' + has + '&page=' + page)
+  const main = st.main;
+  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&has=' + has + '&main=' + encodeURIComponent(main) + '&page=' + page)
     .then((res) => {
-      if (q !== S.leads.q || page !== S.leads.page || has !== activeHas().join(',')) return;
+      if (q !== S.leads.q || page !== S.leads.page || has !== activeHas().join(',') || main !== S.leads.main) return;
       S.leads.res = res;
       if (S.view === 'leads') render(keepFocus);
     })
@@ -538,6 +569,7 @@ function goto(view: View): void {
     S.leads.page = 1;
     render();
     loadLeads();
+    loadMains();
   } else render();
   window.scrollTo(0, 0);
 }
@@ -1061,7 +1093,10 @@ document.addEventListener('click', (e) => {
     S.leads.res = null;
     S.leads.page = 1;
     render();
-    if (S.view === 'leads') loadLeads();
+    if (S.view === 'leads') {
+      loadLeads();
+      loadMains();
+    }
     return;
   }
   if ((c = hit('[data-own]'))) {
@@ -1551,6 +1586,13 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('change', (e) => {
   const input = e.target;
+  if (input instanceof HTMLSelectElement && input.id === 'lmain') {
+    S.leads.main = input.value;
+    S.leads.page = 1;
+    render();
+    loadLeads();
+    return;
+  }
   if (!(input instanceof HTMLInputElement) || input.id !== 'f-file') return;
   const file = input.files && input.files[0];
   if (!file) return;

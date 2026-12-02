@@ -64,7 +64,7 @@ describe('invalid numbers and emails', () => {
     assert.equal(clean.statusCode, 200);
     assert.ok(!clean.body.includes('Karun Paruthi'), 'a lead with an invalid number is left out');
     assert.ok(clean.body.includes('Rohit Singhania'), 'the others stay');
-    assert.ok(clean.body.split('\n')[0]?.startsWith('name,place_id,category'), 'uses the importer column names');
+    assert.ok(clean.body.split('\n')[0]?.startsWith('name,place_id,main_category,category'), 'uses the importer column names');
 
     const list = (JSON.parse((await api(aarav, 'GET', '/api/admin/bootstrap')).body) as { lists: { id: string; invalidCount: number }[] }).lists.find((l) => l.id === lead.list_id);
     assert.equal(list?.invalidCount, 1);

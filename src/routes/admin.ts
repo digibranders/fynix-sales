@@ -73,12 +73,16 @@ const targetsBody = z.object({
   meetings: z.number().int().min(0).max(10_000).optional(),
   won: z.number().int().min(0).max(10_000),
 });
+/** The value that stands for leads without a main category in the category filter. */
+export const NO_MAIN_CATEGORY = '__none';
 /** Leads per page on the superadmin All leads list. */
 const ADMIN_LEADS_PAGE = 20;
 export const leadsQuery = z.object({
   category: category.optional(),
   q: z.string().trim().max(100).default(''),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
+  /** One main category to show ('' for all, or NO_MAIN_CATEGORY for leads whose file had none). */
+  main: z.string().trim().max(80).default(''),
   /** Comma-separated contact details a lead must have: phone, email, website. */
   has: z
     .string()
@@ -225,6 +229,11 @@ export async function loadLeads(db: Db, query: LeadsQuery, scope: Category[] | n
     filters.push("(l.name ILIKE ? ESCAPE '\\' OR l.area ILIKE ? ESCAPE '\\' OR l.company ILIKE ? ESCAPE '\\')");
     const like = `%${query.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     params.push(like, like, like);
+  }
+  if (query.main === NO_MAIN_CATEGORY) filters.push("l.main_category = ''");
+  else if (query.main) {
+    filters.push('l.main_category = ?');
+    params.push(query.main);
   }
   if (query.has.includes('phone')) filters.push("(l.phone <> '' OR l.personal_number <> '')");
   if (query.has.includes('email')) filters.push("l.emails NOT IN ('', '[]')");
@@ -556,6 +565,23 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
       .header('Content-Type', 'text/csv; charset=utf-8')
       .header('Content-Disposition', `attachment; filename="${slug}-${kind === 'invalid' ? 'invalid-numbers' : 'cleaned'}.csv"`)
       .send(await listCsv(db, request.params.id, kind));
+  });
+
+  /** The main categories in use, with how many leads each has, for the All leads filter. */
+  app.get<{ Querystring: { category?: string } }>('/api/admin/leads/categories', async (request) => {
+    superadmin(request);
+    const cat = request.query.category;
+    const scoped = cat === 'scale' || cat === 'reach';
+    const rows = await all<{ main_category: string; n: number | string }>(
+      db,
+      `SELECT l.main_category, COUNT(*) AS n FROM leads l JOIN lists s ON s.id = l.list_id ${scoped ? 'WHERE s.category = ?' : ''}
+        GROUP BY l.main_category ORDER BY l.main_category`,
+      scoped ? [cat] : [],
+    );
+    return {
+      categories: rows.filter((r) => r.main_category !== '').map((r) => ({ label: r.main_category, count: Number(r.n) })),
+      untagged: Number(rows.find((r) => r.main_category === '')?.n ?? 0),
+    };
   });
 
   app.get('/api/admin/leads', async (request) => {
