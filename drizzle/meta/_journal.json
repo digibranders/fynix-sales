@@ -71,6 +71,13 @@
       "when": 1795280000000,
       "tag": "0009_coupon_note",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795290000000,
+      "tag": "0010_invalid_contacts",
+      "breakpoints": true
     }
   ]
 }

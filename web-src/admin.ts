@@ -294,12 +294,13 @@ function vLists(): string {
           ? (l.assignedCount > 0
               ? '<div class="rel-ask"><span class="muted">' + num(l.assignedCount) + ' assigned. Release everyone and remove? Their notes on these leads are deleted.</span><span class="rel-btns"><button class="btn sm" data-lcancel>Keep</button><button class="btn sm danger" data-ldel="' + esc(l.id) + '" data-release="1">Release all and remove</button></span></div>'
               : '<span class="muted">Remove this data?</span><button class="btn sm" data-lcancel>Keep</button> <button class="btn sm danger" data-ldel="' + esc(l.id) + '">Remove</button>')
-          : iconBtn('data-ltoggle', l.id, l.archived ? 'Activate' : 'Deactivate', l.archived ? ACT_ICON.play : ACT_ICON.pause) + iconBtn('data-lask', l.id, 'Remove', ACT_ICON.trash, true);
+          : downloadBtn(l.id, 'invalid', 'Download invalid numbers (' + l.invalidCount + ')', ACT_ICON.warnDownload) + downloadBtn(l.id, 'clean', 'Download cleaned list', ACT_ICON.download) +
+            iconBtn('data-ltoggle', l.id, l.archived ? 'Activate' : 'Deactivate', l.archived ? ACT_ICON.play : ACT_ICON.pause) + iconBtn('data-lask', l.id, 'Remove', ACT_ICON.trash, true);
         return '<tr' + (l.archived ? ' style="opacity:.62"' : '') + '><td class="muted num">' + (i + 1) + '</td><td style="font-weight:500">' + esc(l.name) +
           (l.archived ? ' <span class="muted" style="font-weight:400;font-size:12px;border:1px solid var(--line2);border-radius:6px;padding:1px 6px;margin-left:6px">Inactive</span>' : '') +
-          '</td>' + (S.cat === 'all' ? '<td>' + ct(l.category) + '</td>' : '') + '<td class="muted num">' + esc(l.fileName) + '</td><td>' + num(l.leadCount) + '</td><td><div class="chips">' +
+          '</td>' + (S.cat === 'all' ? '<td>' + ct(l.category) + '</td>' : '') + '<td class="muted num">' + esc(l.fileName) + '</td><td>' + num(l.leadCount) + (l.invalidCount > 0 ? '<div class="muted" style="font-size:12px">' + num(l.invalidCount) + ' invalid</div>' : '') + '</td><td><div class="chips">' +
           (used.length ? used.map(chip).join('') : '<span class="muted">Not in any workspace</span>') +
-          '</div></td><td class="muted">' + when(l.createdAt) + '</td><td><div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center;min-width:92px">' + acts + '</div></td></tr>';
+          '</div></td><td class="muted">' + when(l.createdAt) + '</td><td><div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center;min-width:162px">' + acts + '</div></td></tr>';
       }).join('') +
       '</tbody></table></div>'
     : '<div class="tw"><div class="empty"><b>No data yet</b>Import a CSV to add leads.</div></div>';
@@ -400,10 +401,17 @@ const ACT_ICON = {
   pause: '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
   play: '<circle cx="12" cy="12" r="8.5"/><path d="M10.5 9l4.5 3-4.5 3z"/>',
   trash: '<path d="M5 7h14M9 7V5h6v2M7 7l.8 12h8.4L17 7M10 11v5M14 11v5"/>',
+  download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/>',
+  warnDownload: '<path d="M12 3v8M8.5 7.5L12 11l3.5-3.5"/><path d="M12 14.5l-6.5 5.5h13z"/><path d="M12 16.8v1.4"/>',
 };
 /** A boxless icon button; the label shows on hover and is read out by screen readers. */
 function iconBtn(attr: string, id: string, label: string, paths: string, danger?: boolean): string {
   return '<button type="button" class="ib' + (danger ? ' danger' : '') + '" ' + attr + '="' + esc(id) + '" title="' + esc(label) + '" aria-label="' + esc(label) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg></button>';
+}
+
+/** A boxless icon link that downloads one of a list's CSV files. */
+function downloadBtn(listId: string, kind: 'invalid' | 'clean', label: string, paths: string): string {
+  return '<a class="ib" href="/api/admin/lists/' + encodeURIComponent(listId) + '/download?kind=' + kind + '" download title="' + esc(label) + '" aria-label="' + esc(label) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg></a>';
 }
 
 function vTeam(): string {
