@@ -63,8 +63,13 @@ const userUpdate = z
     category: z.enum([...CATEGORIES, 'both']).optional(),
     active: z.boolean().optional(),
     workspaceIds: z.array(z.string().max(80)).max(50).optional(),
+    /** What happens to the leads of someone who is being deactivated. Needed only when they own any. */
+    leads: z.discriminatedUnion('mode', [z.object({ mode: z.literal('release') }), z.object({ mode: z.literal('reassign'), to: z.string().min(1).max(64) })]).optional(),
   })
   .refine((v) => v.name !== undefined || v.category !== undefined || v.active !== undefined || v.workspaceIds !== undefined, 'Nothing to change.');
+/** The same choice for deleting someone, sent in the address because a DELETE has no body. */
+const handoverQuery = z.object({ leads: z.enum(['release', 'reassign']).optional(), to: z.string().min(1).max(64).optional() });
+type Handover = { mode: 'release' } | { mode: 'reassign'; to: string };
 const inviteEmailBody = z.object({ token: z.string().regex(INVITE_TOKEN, 'That link is not valid.') });
 const ownerBody = z.object({ ownerId: z.union([z.string().max(64), z.null()]) });
 const targetsBody = z.object({
@@ -169,7 +174,14 @@ export async function loadPeople(db: Db, scope: Category[] | null, since: number
   const coupons = await loadPersonCoupons(db, users.filter((u) => u.role === 'sales').map((u) => u.id), since, until);
   return Promise.all(users.map(async (u) => {
     const stats = { assigned: 0, contacted: 0, meetings: 0, won: 0, verifiedWon: 0 };
+    // Everything they own right now, whatever the period: what deleting or deactivating them would have to deal with.
+    let owned = 0;
+    let ownedPaid = 0;
+    let ownedWorkspaceIds: string[] = [];
     if (u.role === 'sales') {
+      owned = await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [u.id]);
+      ownedPaid = await claimCount(db, "SELECT COUNT(*) AS n FROM claims WHERE owner_id = ? AND status = 'Won' AND verified <> 2", [u.id]);
+      ownedWorkspaceIds = (await all<{ workspace_id: string }>(db, 'SELECT DISTINCT workspace_id FROM claims WHERE owner_id = ?', [u.id])).map((r) => r.workspace_id);
       // Everything they own, or only what was given to them inside the period (the manager's Team page follows the period).
       stats.assigned = assignedInPeriod
         ? await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ? AND created_at >= ? AND created_at < ?', [u.id, since, until])
@@ -209,6 +221,9 @@ export async function loadPeople(db: Db, scope: Category[] | null, since: number
       invited: u.last_login_at === null,
       workspaceIds: (await all<{ workspace_id: string }>(db, 'SELECT workspace_id FROM workspace_members WHERE user_id = ?', [u.id])).map((r) => r.workspace_id),
       stats,
+      owned,
+      ownedPaid,
+      ownedWorkspaceIds,
       coupons: coupons.get(u.id) ?? { codes: [], clients: [] },
     };
   }));
@@ -298,6 +313,39 @@ export async function loadLeads(db: Db, query: LeadsQuery, scope: Category[] | n
       owners: owners.get(r.id) ?? {},
     })),
   };
+}
+
+/**
+ * Deals with the leads a person owns before they are deleted or deactivated: hands them to someone else with their
+ * stage and notes intact, or releases them to the unassigned pool (their notes and progress go with them).
+ * Does nothing when they own none. Refuses when they own some and no choice was made.
+ */
+async function handOverLeads(db: Db, me: { name: string }, user: { id: string; name: string; category: Category | null }, handover: Handover | undefined): Promise<void> {
+  const owned = await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [user.id]);
+  if (owned === 0) return;
+  if (!handover) throw new HttpError(409, 'in_use', `${user.name} still owns ${owned} leads. Choose to reassign them to someone or release them first.`);
+  if (handover.mode === 'release') {
+    await run(db, 'DELETE FROM claims WHERE owner_id = ?', [user.id]);
+    await logActivity(db, user.category, `${me.name} released ${owned} leads from ${user.name}`, '');
+    return;
+  }
+  const target = await one<{ id: string; name: string; category: Category | null }>(db, "SELECT id, name, category FROM users WHERE id = ? AND role = 'sales' AND active = 1", [handover.to]);
+  if (!target || target.id === user.id) throw new HttpError(400, 'invalid_member', 'Pick another active salesperson to give the leads to.');
+  if (target.category !== user.category) throw new HttpError(400, 'invalid_member', `${target.name} is in a different category, so they cannot take these leads.`);
+  const missing = await all<{ name: string }>(
+    db,
+    `SELECT DISTINCT w.name FROM claims c JOIN workspaces w ON w.id = c.workspace_id
+      WHERE c.owner_id = ? AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = c.workspace_id AND m.user_id = ?)
+      ORDER BY w.name`,
+    [user.id, target.id],
+  );
+  if (missing.length > 0) {
+    throw new HttpError(409, 'invalid_member', `${target.name} is not in ${missing.map((m) => m.name).join(', ')}. Pick someone who is in every service ${user.name} works in, or release the leads.`);
+  }
+  const now = Date.now();
+  await run(db, "INSERT INTO notes (claim_id, author_id, system, stage, text, at) SELECT id, NULL, 1, status, ?, ? FROM claims WHERE owner_id = ?", [`Reassigned from ${user.name} to ${target.name}.`, now, user.id]);
+  await run(db, 'UPDATE claims SET owner_id = ?, last_activity_at = ? WHERE owner_id = ?', [target.id, now, user.id]);
+  await logActivity(db, user.category, `${me.name} reassigned ${owned} leads from ${user.name} to ${target.name}`, '');
 }
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -714,8 +762,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
       if (body.active !== undefined && body.active !== (user.active === 1)) {
         if (!body.active) {
           if (user.id === me.id) throw new HttpError(400, 'invalid_request', 'You cannot deactivate your own account.');
-          const owned = await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [user.id]);
-          if (owned > 0) throw new HttpError(409, 'in_use', `${user.name} still owns ${owned} leads. Reassign or release them first.`);
+          await handOverLeads(db, me, user, body.leads);
           await destroyUserSessions(db, user.id);
         }
         await run(db, 'UPDATE users SET active = ? WHERE id = ?', [body.active ? 1 : 0, user.id]);
@@ -737,15 +784,17 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     return { ok: true };
   });
 
-  /** Removes a person for good. Their sign-ins, invites and service memberships go with them; anyone who still owns leads must be dealt with first. */
+  /** Removes a person for good. Their sign-ins, invites and service memberships go with them. Leads they own are reassigned or released first, as chosen; with no choice the request is refused. */
   app.delete<{ Params: { id: string } }>('/api/admin/users/:id', async (request) => {
     const me = superadmin(request);
+    const choice = handoverQuery.parse(request.query);
+    if (choice.leads === 'reassign' && !choice.to) throw new HttpError(400, 'invalid_request', 'Pick who gets the leads.');
+    const handover: Handover | undefined = choice.leads === 'release' ? { mode: 'release' } : choice.leads === 'reassign' && choice.to ? { mode: 'reassign', to: choice.to } : undefined;
     await tx(db, async (db) => {
       const user = await one<UserRow>(db, 'SELECT id, name, email, role, category, active, last_login_at FROM users WHERE id = ?', [request.params.id]);
       if (!user) throw new HttpError(404, 'not_found', 'That person does not exist.');
       if (user.id === me.id) throw new HttpError(400, 'invalid_request', 'You cannot delete your own account.');
-      const owned = await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [user.id]);
-      if (owned > 0) throw new HttpError(409, 'in_use', `${user.name} still owns ${owned} leads. Reassign or release them first.`);
+      await handOverLeads(db, me, user, handover);
       await run(db, 'DELETE FROM users WHERE id = ?', [user.id]);
       await logActivity(db, user.category, `${me.name} deleted ${user.name}`, '');
     });
