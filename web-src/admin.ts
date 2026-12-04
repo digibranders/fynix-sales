@@ -473,7 +473,7 @@ function vTeam(): string {
       );
     }).join('') +
     '</tbody></table></div>';
-  return h + '<p class="hint">A salesperson belongs to one category and can only see that category\'s data. Managers can look at the team and leads in their category (or both) but cannot change anything. Superadmins see both. Delete removes a person for good, and is blocked while they still own leads.</p>';
+  return h + '<p class="hint">A salesperson belongs to one category and can only see that category\'s data. Managers can look at the team and leads in their category (or both) but cannot change anything. Superadmins see both. Delete removes a person for good. If they own leads, you choose to give them all to someone else or release them.</p>';
 }
 
 function reportMonth(): string {
@@ -684,7 +684,7 @@ function inviteBody(name: string, email: string, canEmail: boolean, reset: boole
     : 'Copy this link and send it to ' + name + '. They open it and choose ' + what + '. Email is not set up yet.';
 }
 function newForm(): ModalForm {
-  return { error: '', busy: false, id: '', name: '', email: '', role: 'sales', cat: dc(), members: [], lists: [], wss: [], csv: '', xlsx: '', fileName: '', title: '', body: '', link: '', userId: '', canEmail: false, sent: false, coupon: { code: '', kind: 'percent', value: '', months: '', expiry: '', max: '', note: '', calOpen: false, dd: '', calY: new Date().getFullYear(), calM: new Date().getMonth() } };
+  return { error: '', busy: false, id: '', name: '', email: '', role: 'sales', cat: dc(), members: [], lists: [], wss: [], csv: '', xlsx: '', fileName: '', title: '', body: '', link: '', userId: '', canEmail: false, sent: false, hand: { action: 'delete', mode: 'reassign', to: '', dd: false }, coupon: { code: '', kind: 'percent', value: '', months: '', expiry: '', max: '', note: '', calOpen: false, dd: '', calY: new Date().getFullYear(), calM: new Date().getMonth() } };
 }
 function loadCouponRows(userId: string): void {
   api<{ coupons: { id: string; code: string; userId: string; payingClients: number; note: string }[] }>('GET', '/api/admin/coupons')
@@ -704,6 +704,86 @@ let noteEditing = '';
 let noteDraft = '';
 let noteBusy = false;
 let noteError = '';
+
+/** Opens the choice for what happens to the leads of someone who owns some and is being deleted or deactivated. */
+function openHandover(personId: string, action: 'delete' | 'deactivate'): void {
+  const p = person(personId);
+  if (!p) return;
+  const F = newForm();
+  F.id = p.id;
+  F.name = p.name;
+  F.hand.action = action;
+  F.hand.to = '';
+  S.modal = 'handover';
+  S.form.m = F;
+  paintModal();
+  el('scrim').hidden = false;
+  el('modal').hidden = false;
+}
+/** Active salespeople who could take over this person's leads: same category and in every service those leads are in. */
+function takersOf(p: Person): Person[] {
+  return data().people.filter(
+    (t) => t.id !== p.id && t.role === 'sales' && t.active && t.category === p.category && p.ownedWorkspaceIds.every((w) => t.workspaceIds.includes(w)),
+  );
+}
+function handoverHtml(F: ModalForm): string {
+  const p = person(F.id);
+  if (!p) return '';
+  const H = F.hand;
+  const del = H.action === 'delete';
+  const takers = takersOf(p);
+  const reassign = H.mode === 'reassign';
+  const noun = p.owned === 1 ? 'lead' : 'leads';
+  const modes: [string, string][] = [['reassign', 'Give to someone'], ['release', 'Release to unassigned']];
+  const body =
+    '<div class="mb"><p class="hint" style="margin-top:0">' + esc(p.name) + ' owns <b>' + p.owned + ' ' + noun + '</b>' + (p.ownedPaid ? ' (' + p.ownedPaid + ' paid)' : '') + '. Choose what happens to ' + (p.owned === 1 ? 'it' : 'them') + ' before ' + (del ? 'they are deleted' : 'they are deactivated') + '.</p>' +
+    '<div class="seg">' + modes.map((m) => '<button type="button" data-ho-mode="' + m[0] + '" aria-pressed="' + (H.mode === m[0]) + '">' + m[1] + '</button>').join('') + '</div>' +
+    (reassign
+      ? takers.length
+        ? '<span class="fl">Give all ' + p.owned + ' to</span>' + ddHtml('hoTo', H.to, takers.map((t): [string, string] => [t.id, t.name]), H.dd, 'Choose a salesperson') +
+          /* room under the field so the open list is not cut off by the dialog */
+          (H.dd ? '<div style="height:' + Math.min(takers.length, 5) * 38 + 'px" aria-hidden="true"></div>' : '') +
+          '<p class="hint">Each lead keeps its stage, follow-up date and notes, and gets a line saying it came from ' + esc(p.name) + '.</p>'
+        : '<p class="hint">No one else is active in every service ' + esc(p.name) + ' works in. Add someone to those services first, or release the leads.</p>'
+      : '<p class="hint">All ' + p.owned + ' ' + noun + ' go back to the unassigned pool for anyone to claim. Notes and progress on ' + (p.owned === 1 ? 'it are' : 'them are') + ' removed' + (p.ownedPaid ? ', and the ' + p.ownedPaid + ' paid ' + (p.ownedPaid === 1 ? 'lead leaves' : 'leads leave') + ' the reports' : '') + '.</p>') +
+    '<p class="err" role="alert">' + esc(F.error) + '</p></div>';
+  const label = (reassign ? 'Give leads and ' : 'Release leads and ') + (del ? 'delete' : 'deactivate');
+  const blocked = F.busy || (reassign && !H.to);
+  return mh((del ? 'Delete ' : 'Deactivate ') + esc(p.name)) + body + '<div class="df"><button class="btn" data-close>Cancel</button><button class="btn danger" data-ho-go' + (blocked ? ' disabled' : '') + '>' + (F.busy ? 'One moment' : label) + '</button></div>';
+}
+function runHandover(F: ModalForm): void {
+  const p = person(F.id);
+  if (!p) return;
+  const H = F.hand;
+  const del = H.action === 'delete';
+  const taker = H.mode === 'reassign' ? person(H.to) : undefined;
+  if (H.mode === 'reassign' && !taker) {
+    F.error = 'Choose who gets the leads.';
+    return paintModal();
+  }
+  F.error = '';
+  F.busy = true;
+  paintModal();
+  const url = '/api/admin/users/' + encodeURIComponent(p.id);
+  const req = del
+    ? api<unknown>('DELETE', url + '?leads=' + H.mode + (taker ? '&to=' + encodeURIComponent(taker.id) : ''))
+    : api<unknown>('PATCH', url, { active: false, leads: taker ? { mode: 'reassign', to: taker.id } : { mode: 'release' } });
+  const what = p.owned + (p.owned === 1 ? ' lead ' : ' leads ') + (taker ? 'given to ' + taker.name : 'released');
+  req
+    .then(() => {
+      S.form.m = null;
+      el('modal').hidden = true;
+      el('scrim').hidden = true;
+      return reload(() => {
+        S.view = 'team';
+      }).then(() => toast(p.name + (del ? ' deleted' : ' deactivated') + ', ' + what));
+    })
+    .catch((err: unknown) => {
+      F.busy = false;
+      F.error = messageOf(err, 'Something went wrong.');
+      paintModal();
+    });
+}
 
 function openModal(kind: 'ws' | 'list' | 'person'): void;
 function openModal(kind: 'editpeople' | 'rename' | 'category' | 'clients', personId: string): void;
@@ -858,6 +938,8 @@ function paintModal(): void {
   } else if (k === 'editpeople') {
     const cat = singleCat(F.cat);
     h = mh('Services for ' + esc(F.name)) + '<div class="mb"><p class="hint" style="margin-top:0">' + esc(catName(cat)) + ' services only.</p>' + pickRows(wsPick(cat), F.wss, 'wss') + foot('Save', 'editpeople');
+  } else if (k === 'handover') {
+    h = handoverHtml(F);
   } else if (k === 'clients') {
     const p = person(F.id);
     const clients = p ? p.coupons.clients : [];
@@ -1223,6 +1305,33 @@ document.addEventListener('click', (e) => {
     else if (kind === 'coupon') openModal('coupon');
     return;
   }
+  if (S.modal === 'handover' && S.form.m) {
+    const F = S.form.m;
+    if ((c = hit('[data-ho-mode]'))) {
+      F.hand.mode = c.dataset['hoMode'] === 'release' ? 'release' : 'reassign';
+      F.hand.dd = false;
+      F.error = '';
+      paintModal();
+      return;
+    }
+    if ((c = hit('[data-dd]')) && c.dataset['dd'] === 'hoTo') {
+      F.hand.dd = !F.hand.dd;
+      paintModal();
+      // the dialog scrolls, so bring the opened list into view
+      if (F.hand.dd) document.querySelector('.dd-list')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if ((c = hit('[data-dd-pick]')) && c.dataset['ddPick'] === 'hoTo') {
+      F.hand.to = c.dataset['v'] ?? '';
+      F.hand.dd = false;
+      paintModal();
+      return;
+    }
+    if (hit('[data-ho-go]')) {
+      runHandover(F);
+      return;
+    }
+  }
   if (S.modal === 'coupon' && S.form.m) {
     const F = S.form.m;
     let hitCal = true;
@@ -1445,6 +1554,12 @@ document.addEventListener('click', (e) => {
     return;
   }
   if ((c = hit('[data-uask]'))) {
+    const asked = person(c.dataset['uask'] ?? '');
+    // Someone who owns leads needs a choice about them first; anyone else gets the quick confirmation.
+    if (asked && asked.owned > 0) {
+      openHandover(asked.id, 'delete');
+      return;
+    }
     S.userConfirm = c.dataset['uask'] ?? null;
     render();
     return;
@@ -1473,6 +1588,10 @@ document.addEventListener('click', (e) => {
   if ((c = hit('[data-toggle]'))) {
     const u = person(c.dataset['toggle'] ?? '');
     if (!u) return;
+    if (u.active && u.owned > 0) {
+      openHandover(u.id, 'deactivate');
+      return;
+    }
     api<unknown>('PATCH', '/api/admin/users/' + encodeURIComponent(u.id), { active: !u.active })
       .then(() => {
         toast(u.name + (u.active ? ' deactivated' : ' reactivated'));

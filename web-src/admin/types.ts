@@ -104,6 +104,11 @@ export interface Person {
   invited: boolean;
   workspaceIds: string[];
   stats: PersonStats;
+  /** Leads they own right now, and how many of those are Paid. Deleting or deactivating them has to deal with these. */
+  owned: number;
+  ownedPaid: number;
+  /** The services those leads are in. */
+  ownedWorkspaceIds: string[];
   coupons: PersonCoupons;
 }
 
@@ -262,7 +267,7 @@ export interface LinkInfo {
   canEmail: boolean;
 }
 
-export type ModalKind = 'ws' | 'list' | 'person' | 'editpeople' | 'rename' | 'category' | 'link' | 'coupon' | 'clients';
+export type ModalKind = 'ws' | 'list' | 'person' | 'editpeople' | 'rename' | 'category' | 'link' | 'coupon' | 'clients' | 'handover';
 
 /** Everything the open dialog edits. Fields a dialog does not use stay at their defaults. */
 export interface ModalForm extends LinkInfo {
@@ -281,6 +286,17 @@ export interface ModalForm extends LinkInfo {
   xlsx: string;
   fileName: string;
   coupon: CouponForm;
+  /** The choice for the leads of someone being deleted or deactivated. */
+  hand: HandoverForm;
+}
+
+export interface HandoverForm {
+  action: 'delete' | 'deactivate';
+  mode: 'reassign' | 'release';
+  /** The salesperson who takes the leads. */
+  to: string;
+  /** The list of salespeople is open. */
+  dd: boolean;
 }
 
 /** The service drawer's unsaved choices. */
