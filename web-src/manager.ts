@@ -302,7 +302,7 @@ function plCards(shown: PersonLead[]): string {
           const path = l.history.length ? l.history.map((h) => esc(stageName(h.status)) + ' <small class="muted">' + shortDay(h.at) + '</small>').join(' → ') : 'New';
           const sub = [l.company, l.jobTitle].filter((x) => x).map(esc).join(' · ');
           return (
-            '<div class="pl-card"><div class="pl-top"><span class="pl-n">' + (i + 1) + '</span><div class="pl-who"><b>' + esc(l.leadName) + '</b><span class="tag-chip">' + esc(l.workspaceName) + '</span>' +
+            '<div class="pl-card"><div class="pl-top"><span class="pl-n">' + (i + 1) + '</span><div class="pl-who"><b>' + esc(l.leadName) + '</b>' +
             (sub ? '<div class="lead-sub">' + sub + '</div>' : '') + '</div>' + stageDot(l.status) + '</div>' +
             '<div class="pl-meta">' +
             (l.nextFollowUp ? '<span><i>Next follow-up</i> ' + esc(fmtDay(l.nextFollowUp)) + '</span>' : '') +
