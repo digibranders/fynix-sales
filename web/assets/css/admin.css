@@ -109,9 +109,7 @@ tbody tr.click:hover{background:var(--hover)}
 .sb{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .lsels{display:flex;gap:10px;min-width:0}
-.lsel{min-width:0}
-.lsel select{-webkit-appearance:none;appearance:none;height:36px;border:1px solid var(--line2);border-radius:9px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235b6472' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center/10px 6px;padding:0 34px 0 12px;font:inherit;font-weight:500;color:var(--fg);max-width:240px;text-overflow:ellipsis}
-.lsel select:hover{background-color:var(--hover)}
+.lsel{width:210px;min-width:0}
 .lhas{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .lh{border:1px solid var(--line2);background:#fff;border-radius:9px;height:36px;padding:0 13px;font-weight:500;color:var(--muted)}
 .lh:hover{background:var(--hover)}
@@ -194,8 +192,7 @@ tbody tr.click:hover{background:var(--hover)}
 
 @media (max-width:900px){
   .lsels{width:100%;gap:8px}
-  .lsel{flex:1 1 0}
-  .lsel select{width:100%;max-width:none}
+  .lsel{flex:1 1 0;width:auto}
   /* The bar is as tall as its content; without this the spare height of a short page is shared out and the bar stretches. */
   .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   .side{position:sticky;height:auto;flex-direction:row;align-items:center;overflow-x:auto;padding:10px max(16px,env(safe-area-inset-left,0px));gap:4px;z-index:20}
@@ -265,6 +262,18 @@ html:has(.backdrop){overflow:hidden}
 .dd-o:hover{background:var(--sel)}
 .dd-o.sel{font-weight:600}
 .dd-o.sel::after{content:"";width:10px;height:6px;border-left:2px solid var(--fg);border-bottom:2px solid var(--fg);transform:rotate(-45deg) translate(1px,-1px)}
+.lsel .dd-btn{height:36px;font-weight:500}
+.lsel .dd-btn:hover{background:var(--hover)}
+.lsel .dd-t{flex:1;min-width:0}
+.lsel .dd-btn .dd-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lsel .dd-n{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.lsel .dd-list{right:auto;width:max-content;min-width:100%;max-width:min(320px,calc(100vw - 32px));max-height:320px}
+.lsel + .lsel .dd-list{left:auto;right:0}
+.lsel .dd-o{height:auto;min-height:36px;padding:7px 10px;gap:12px}
+.lsel .dd-o::after{content:"";width:12px;flex:none}
+.lsel .dd-o.sel::after{width:10px;margin-right:2px}
+.lsel .dd-o:focus-visible{background:var(--sel);outline:0}
+.dd-h{padding:9px 10px 4px;margin-top:4px;border-top:1px solid var(--line);font-size:11.5px;font-weight:500;color:var(--muted)}
 @keyframes dd-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 
 /* Coupons listed inside a salesperson's Paying clients popup */
