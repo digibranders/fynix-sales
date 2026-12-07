@@ -80,6 +80,10 @@ const targetsBody = z.object({
 });
 /** The value that stands for leads without a main category in the category filter. */
 export const NO_MAIN_CATEGORY = '__none';
+/** The values that stand for "assigned to someone" and "assigned to nobody" in the owner filter. */
+const ANY_OWNER = '__any';
+const NO_OWNER = '__none';
+const HAS_CLAIM = 'EXISTS (SELECT 1 FROM claims o WHERE o.lead_id = l.id)';
 /** Leads per page on the superadmin All leads list. */
 const ADMIN_LEADS_PAGE = 20;
 export const leadsQuery = z.object({
@@ -88,6 +92,8 @@ export const leadsQuery = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   /** One main category to show ('' for all, or NO_MAIN_CATEGORY for leads whose file had none). */
   main: z.string().trim().max(80).default(''),
+  /** Whose leads to show: '' for all, ANY_OWNER, NO_OWNER, or one salesperson's id. */
+  owner: z.string().max(64).default(''),
   /** Comma-separated contact details a lead must have: phone, email, website. */
   has: z
     .string()
@@ -249,6 +255,12 @@ export async function loadLeads(db: Db, query: LeadsQuery, scope: Category[] | n
   else if (query.main) {
     filters.push('l.main_category = ?');
     params.push(query.main);
+  }
+  if (query.owner === ANY_OWNER) filters.push(HAS_CLAIM);
+  else if (query.owner === NO_OWNER) filters.push(`NOT ${HAS_CLAIM}`);
+  else if (query.owner) {
+    filters.push('EXISTS (SELECT 1 FROM claims o WHERE o.lead_id = l.id AND o.owner_id = ?)');
+    params.push(query.owner);
   }
   if (query.has.includes('phone')) filters.push("(l.phone <> '' OR l.personal_number <> '')");
   if (query.has.includes('email')) filters.push("l.emails NOT IN ('', '[]')");
@@ -629,6 +641,30 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     return {
       categories: rows.filter((r) => r.main_category !== '').map((r) => ({ label: r.main_category, count: Number(r.n) })),
       untagged: Number(rows.find((r) => r.main_category === '')?.n ?? 0),
+    };
+  });
+
+  /** Who holds leads, and how many each, for the All leads "assigned to" filter. */
+  app.get<{ Querystring: { category?: string } }>('/api/admin/leads/owners', async (request) => {
+    superadmin(request);
+    const cat = request.query.category;
+    const scoped = cat === 'scale' || cat === 'reach';
+    const params = scoped ? [cat] : [];
+    const people = await all<{ id: string; name: string; n: number | string }>(
+      db,
+      `SELECT u.id, u.name, COUNT(DISTINCT c.lead_id) AS n FROM users u LEFT JOIN claims c ON c.owner_id = u.id
+        WHERE u.role = 'sales'${scoped ? ' AND u.category = ?' : ''}
+        GROUP BY u.id, u.name, u.active HAVING u.active = 1 OR COUNT(c.id) > 0
+        ORDER BY lower(u.name), u.id`,
+      params,
+    );
+    const from = `FROM leads l JOIN lists s ON s.id = l.list_id${scoped ? ' WHERE s.category = ?' : ''}`;
+    const total = await claimCount(db, `SELECT COUNT(*) AS n ${from}`, params);
+    const assigned = await claimCount(db, `SELECT COUNT(*) AS n ${from} ${scoped ? 'AND' : 'WHERE'} ${HAS_CLAIM}`, params);
+    return {
+      people: people.map((p) => ({ id: p.id, name: p.name, count: Number(p.n) })),
+      assigned,
+      unassigned: total - assigned,
     };
   });
 

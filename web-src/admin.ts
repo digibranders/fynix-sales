@@ -11,7 +11,7 @@ import type {
   InviteResult,
   LeadList,
   LeadsPage,
-  MainCategories,
+  MainCategories, LeadOwners,
   LinkInfo,
   ListCreateBody,
   ListImportResult,
@@ -59,7 +59,7 @@ const S: PageState = {
   cat: 'all',
   modal: null,
   form: { m: null, drawer: null },
-  leads: { q: '', page: 1, res: null, loading: false, has: [], main: '', mains: null },
+  leads: { q: '', page: 1, res: null, loading: false, has: [], main: '', mains: null, owner: '', owners: null },
   drawerId: null,
   listConfirm: null,
   userConfirm: null,
@@ -359,14 +359,45 @@ function loadMains(): void {
     })
     .catch(fail);
 }
+const OWNER_ANY = '__any';
+const OWNER_NONE = '__none';
+/** The "assigned to" dropdown: everyone who can hold leads, with how many each has. */
+function ownerSelectHtml(): string {
+  const o = S.leads.owners;
+  if (!o) return '';
+  const opt = (v: string, label: string, count?: number): string =>
+    '<option value="' + esc(v) + '"' + (S.leads.owner === v ? ' selected' : '') + '>' + esc(label) + (count === undefined ? '' : ' (' + count.toLocaleString('en-IN') + ')') + '</option>';
+  return '<label class="lsel"><span class="sr-only">Assigned to</span><select id="lowner" aria-label="Assigned to">' +
+    opt('', 'Anyone or no one') + opt(OWNER_ANY, 'All assigned', o.assigned) + opt(OWNER_NONE, 'Not assigned', o.unassigned) +
+    (o.people.length ? '<optgroup label="Assigned to">' + o.people.map((p) => opt(p.id, p.name, p.count)).join('') + '</optgroup>' : '') +
+    '</select></label>';
+}
+/** Fetch who holds leads for the current Scale/Reach/All choice; drop a picked person who is not in it. */
+function loadOwners(): void {
+  const cat = S.cat;
+  api<LeadOwners>('GET', '/api/admin/leads/owners' + (cat === 'all' ? '' : '?category=' + cat))
+    .then((o) => {
+      if (cat !== S.cat) return;
+      S.leads.owners = o;
+      const picked = S.leads.owner;
+      if (picked && picked !== OWNER_ANY && picked !== OWNER_NONE && !o.people.some((p) => p.id === picked)) {
+        S.leads.owner = '';
+        S.leads.page = 1;
+        loadLeads();
+      }
+      if (S.view === 'leads') render(true);
+    })
+    .catch(fail);
+}
 function vLeads(): string {
   const cols = serviceColumns();
   const st = S.leads;
   const res = st.res;
   const isScale = S.cat === 'scale';
+  const picks = ownerSelectHtml() + mainSelectHtml();
   let h = head('All leads', 'Who owns each lead, per service');
   h += '<div class="sb"><label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input id="lq" type="search" placeholder="Search leads" value="' + esc(st.q) + '" aria-label="Search leads"></label>' +
-    mainSelectHtml() +
+    (picks ? '<div class="lsels">' + picks + '</div>' : '') +
     '<div class="lhas" role="group" aria-label="Must have"><span class="muted">Must have</span>' +
     contactOptions().map((o) => '<button type="button" class="lh' + (activeHas().indexOf(o.key) > -1 ? ' on' : '') + '" data-lhas="' + o.key + '" aria-pressed="' + (activeHas().indexOf(o.key) > -1) + '">' + o.label + '</button>').join('') +
     '</div></div>';
@@ -402,7 +433,7 @@ function vLeads(): string {
             );
           })
           .join('')
-      : '<tr><td colspan="' + (5 + cols.length) + '"><div class="empty"><b>No leads match</b>Try a different search.</div></td></tr>') +
+      : '<tr><td colspan="' + (5 + cols.length) + '"><div class="empty"><b>No leads match</b>Try a different search or filter.</div></td></tr>') +
     '</tbody></table></div>';
   const pages = Math.max(1, Math.ceil(res.total / res.pageSize));
   h += '<div class="pager"><span>' + res.total.toLocaleString('en-IN') + ' leads</span><button class="btn sm" data-lpage="-1"' + (res.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="num">' + res.page + ' / ' + pages + '</span><button class="btn sm" data-lpage="1"' + (res.page >= pages ? ' disabled' : '') + '>Next</button></div>';
@@ -414,9 +445,10 @@ function loadLeads(keepFocus?: boolean): void {
   const page = st.page;
   const has = activeHas().join(',');
   const main = st.main;
-  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&has=' + has + '&main=' + encodeURIComponent(main) + '&page=' + page)
+  const owner = st.owner;
+  api<LeadsPage>('GET', '/api/admin/leads?' + (S.cat === 'all' ? '' : 'category=' + S.cat + '&') + 'q=' + encodeURIComponent(q) + '&has=' + has + '&main=' + encodeURIComponent(main) + '&owner=' + encodeURIComponent(owner) + '&page=' + page)
     .then((res) => {
-      if (q !== S.leads.q || page !== S.leads.page || has !== activeHas().join(',') || main !== S.leads.main) return;
+      if (q !== S.leads.q || page !== S.leads.page || has !== activeHas().join(',') || main !== S.leads.main || owner !== S.leads.owner) return;
       S.leads.res = res;
       if (S.view === 'leads') render(keepFocus);
     })
@@ -570,6 +602,7 @@ function goto(view: View): void {
     render();
     loadLeads();
     loadMains();
+    loadOwners();
   } else render();
   window.scrollTo(0, 0);
 }
@@ -1178,6 +1211,7 @@ document.addEventListener('click', (e) => {
     if (S.view === 'leads') {
       loadLeads();
       loadMains();
+      loadOwners();
     }
     return;
   }
@@ -1195,6 +1229,7 @@ document.addEventListener('click', (e) => {
         const owner = q[2] ? person(q[2]) : undefined;
         toast(q[2] ? 'Reassigned to ' + (owner ? owner.name : '') : 'Released to unassigned');
         loadLeads(false);
+        loadOwners();
         void reload();
       })
       .catch(fail);
@@ -1707,6 +1742,13 @@ document.addEventListener('change', (e) => {
   const input = e.target;
   if (input instanceof HTMLSelectElement && input.id === 'lmain') {
     S.leads.main = input.value;
+    S.leads.page = 1;
+    render();
+    loadLeads();
+    return;
+  }
+  if (input instanceof HTMLSelectElement && input.id === 'lowner') {
+    S.leads.owner = input.value;
     S.leads.page = 1;
     render();
     loadLeads();

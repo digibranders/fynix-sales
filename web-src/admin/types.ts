@@ -194,6 +194,13 @@ export interface LeadsPage {
   leads: LeadRow[];
 }
 
+/** GET /api/admin/leads/owners */
+export interface LeadOwners {
+  people: { id: string; name: string; count: number }[];
+  assigned: number;
+  unassigned: number;
+}
+
 /** POST /api/admin/lists */
 export interface ListImportResult {
   id: string;
@@ -319,6 +326,10 @@ export interface LeadsState {
   main: string;
   /** The main categories in use, for the filter; null until loaded. */
   mains: MainCategories | null;
+  /** Whose leads are shown ('' for all, OWNER_ANY, OWNER_NONE, or a salesperson's id). */
+  owner: string;
+  /** Who holds how many leads, for the filter; null until loaded. */
+  owners: LeadOwners | null;
 }
 
 export interface PageState {
