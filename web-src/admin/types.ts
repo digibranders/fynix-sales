@@ -330,6 +330,8 @@ export interface LeadsState {
   owner: string;
   /** Who holds how many leads, for the filter; null until loaded. */
   owners: LeadOwners | null;
+  /** The filter dropdown that is open, if any. */
+  dd: '' | 'owner' | 'main';
 }
 
 export interface PageState {

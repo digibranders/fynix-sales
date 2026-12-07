@@ -11,7 +11,7 @@ import type {
   InviteResult,
   LeadList,
   LeadsPage,
-  MainCategories, LeadOwners,
+  MainCategories, LeadOwners, LeadsState,
   LinkInfo,
   ListCreateBody,
   ListImportResult,
@@ -59,7 +59,7 @@ const S: PageState = {
   cat: 'all',
   modal: null,
   form: { m: null, drawer: null },
-  leads: { q: '', page: 1, res: null, loading: false, has: [], main: '', mains: null, owner: '', owners: null },
+  leads: { q: '', page: 1, res: null, loading: false, has: [], main: '', mains: null, owner: '', owners: null, dd: '' },
   drawerId: null,
   listConfirm: null,
   userConfirm: null,
@@ -332,14 +332,41 @@ function activeHas(): Contact[] {
   return S.leads.has.filter((k) => ok.indexOf(k) > -1);
 }
 const MAIN_NONE = '__none';
+interface FilterOption {
+  value: string;
+  label: string;
+  count?: number;
+  /** A heading printed above this option. */
+  heading?: string;
+}
+/** A filter dropdown on All leads, drawn like the rest of the page instead of with the browser's own list. */
+function filterHtml(id: 'owner' | 'main', name: string, current: string, options: FilterOption[]): string {
+  const open = S.leads.dd === id;
+  const picked = options.find((o) => o.value === current) ?? options[0];
+  const num = (n: number | undefined): string => (n === undefined ? '' : '<span class="dd-n">' + n.toLocaleString('en-IN') + '</span>');
+  return (
+    '<div class="lsel dd' + (open ? ' open' : '') + '"><button type="button" class="inp dd-btn" data-lf="' + id + '" aria-haspopup="listbox" aria-expanded="' + open + '" aria-label="' + esc(name + ': ' + (picked?.label ?? '')) + '">' +
+    '<span class="dd-t">' + esc(picked?.label ?? '') + '</span>' + num(picked?.count) + '<svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>' +
+    (open
+      ? '<div class="dd-list" role="listbox" aria-label="' + esc(name) + '">' +
+        options
+          .map((o) => (o.heading ? '<div class="dd-h" role="presentation">' + esc(o.heading) + '</div>' : '') +
+            '<button type="button" role="option" class="dd-o' + (o.value === current ? ' sel' : '') + '" data-lf-pick="' + id + '" data-v="' + esc(o.value) + '" aria-selected="' + (o.value === current) + '"><span class="dd-t">' + esc(o.label) + '</span>' + num(o.count) + '</button>')
+          .join('') +
+        '</div>'
+      : '') +
+    '</div>'
+  );
+}
 /** The main-category dropdown; shown only once at least one lead has a main category. */
 function mainSelectHtml(): string {
   const m = S.leads.mains;
   if (!m || m.categories.length === 0) return '';
-  const opt = (v: string, label: string): string => '<option value="' + esc(v) + '"' + (S.leads.main === v ? ' selected' : '') + '>' + esc(label) + '</option>';
-  return '<label class="lsel"><span class="sr-only">Main category</span><select id="lmain" aria-label="Main category">' + opt('', 'All categories') +
-    m.categories.map((c) => opt(c.label, c.label + ' (' + c.count.toLocaleString('en-IN') + ')')).join('') +
-    (m.untagged > 0 ? opt(MAIN_NONE, 'Not tagged (' + m.untagged.toLocaleString('en-IN') + ')') : '') + '</select></label>';
+  return filterHtml('main', 'Main category', S.leads.main, [
+    { value: '', label: 'All categories' },
+    ...m.categories.map((c) => ({ value: c.label, label: c.label, count: c.count })),
+    ...(m.untagged > 0 ? [{ value: MAIN_NONE, label: 'Not tagged', count: m.untagged }] : []),
+  ]);
 }
 /** Fetch the main categories for the current Scale/Reach/All choice; drop a stale pick that no longer exists. */
 function loadMains(): void {
@@ -365,12 +392,12 @@ const OWNER_NONE = '__none';
 function ownerSelectHtml(): string {
   const o = S.leads.owners;
   if (!o) return '';
-  const opt = (v: string, label: string, count?: number): string =>
-    '<option value="' + esc(v) + '"' + (S.leads.owner === v ? ' selected' : '') + '>' + esc(label) + (count === undefined ? '' : ' (' + count.toLocaleString('en-IN') + ')') + '</option>';
-  return '<label class="lsel"><span class="sr-only">Assigned to</span><select id="lowner" aria-label="Assigned to">' +
-    opt('', 'Anyone or no one') + opt(OWNER_ANY, 'All assigned', o.assigned) + opt(OWNER_NONE, 'Not assigned', o.unassigned) +
-    (o.people.length ? '<optgroup label="Assigned to">' + o.people.map((p) => opt(p.id, p.name, p.count)).join('') + '</optgroup>' : '') +
-    '</select></label>';
+  return filterHtml('owner', 'Assigned to', S.leads.owner, [
+    { value: '', label: 'Anyone or no one' },
+    { value: OWNER_ANY, label: 'All assigned', count: o.assigned },
+    { value: OWNER_NONE, label: 'Not assigned', count: o.unassigned },
+    ...o.people.map((p, i) => ({ value: p.id, label: p.name, count: p.count, ...(i === 0 ? { heading: 'Assigned to' } : {}) })),
+  ]);
 }
 /** Fetch who holds leads for the current Scale/Reach/All choice; drop a picked person who is not in it. */
 function loadOwners(): void {
@@ -389,6 +416,46 @@ function loadOwners(): void {
     })
     .catch(fail);
 }
+/** Opens one of the All leads dropdowns ('' closes them). */
+function openFilter(id: LeadsState['dd']): void {
+  S.leads.dd = id;
+  const searching = document.activeElement?.id === 'lq';
+  render(searching);
+}
+/** Puts an open filter away without redrawing, so that focus stays where the keyboard just moved it. */
+function dropFilterList(): void {
+  S.leads.dd = '';
+  document.querySelectorAll('.lsel.open').forEach((box) => {
+    box.classList.remove('open');
+    box.querySelector('.dd-list')?.remove();
+    box.querySelector('[data-lf]')?.setAttribute('aria-expanded', 'false');
+  });
+}
+document.addEventListener('focusin', (e) => {
+  if (S.leads.dd && e.target instanceof Element && !e.target.closest('.lsel')) dropFilterList();
+});
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLElement)) return;
+  const box = t.closest('.lsel');
+  if (!box) return;
+  const id: LeadsState['dd'] = box.querySelector<HTMLElement>('[data-lf]')?.dataset['lf'] === 'main' ? 'main' : 'owner';
+  if (e.key === 'Escape' && S.leads.dd) {
+    e.preventDefault();
+    dropFilterList();
+    box.querySelector<HTMLElement>('[data-lf]')?.focus();
+    return;
+  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  if (S.leads.dd !== id) openFilter(id);
+  const options = [...document.querySelectorAll<HTMLElement>('[data-lf-pick="' + id + '"]')];
+  const at = options.indexOf(t);
+  const step = e.key === 'ArrowDown' ? 1 : -1;
+  const selected = options.findIndex((o) => o.getAttribute('aria-selected') === 'true');
+  const next = at < 0 ? Math.max(0, selected) : (at + step + options.length) % options.length;
+  options[next]?.focus();
+});
 function vLeads(): string {
   const cols = serviceColumns();
   const st = S.leads;
@@ -568,8 +635,12 @@ function vNotify(): string {
 const VIEWS: Record<View, () => string> = { overview: vOverview, workspaces: vWorkspaces, lists: vLists, leads: vLeads, team: vTeam, reports: vReports, notify: vNotify };
 function render(keepFocus?: boolean): void {
   nav();
+  const active = document.activeElement;
+  const searching = active?.id === 'lq';
+  const filter = active instanceof HTMLElement ? active.dataset['lf'] : undefined;
   el('view').innerHTML = VIEWS[S.view]();
-  if (keepFocus && S.view === 'leads') {
+  if (filter) document.querySelector<HTMLElement>('[data-lf="' + filter + '"]')?.focus();
+  if (keepFocus && searching && S.view === 'leads') {
     const i = document.getElementById('lq');
     if (i instanceof HTMLInputElement) {
       i.focus();
@@ -596,6 +667,7 @@ function goto(view: View): void {
     S.notify.confirm = null;
   }
   closeAll();
+  S.leads.dd = '';
   if (view === 'leads') {
     S.leads.res = null;
     S.leads.page = 1;
@@ -1188,6 +1260,22 @@ document.addEventListener('click', (e) => {
   if (!(t instanceof Element)) return;
   const hit = (selector: string): HTMLElement | null => t.closest<HTMLElement>(selector);
   let c: HTMLElement | null;
+  if ((c = hit('[data-lf]'))) {
+    const id = c.dataset['lf'] === 'main' ? 'main' : 'owner';
+    openFilter(S.leads.dd === id ? '' : id);
+    return;
+  }
+  if ((c = hit('[data-lf-pick]'))) {
+    const id = c.dataset['lfPick'] === 'main' ? 'main' : 'owner';
+    S.leads[id] = c.dataset['v'] ?? '';
+    S.leads.page = 1;
+    openFilter('');
+    document.querySelector<HTMLElement>('[data-lf="' + id + '"]')?.focus();
+    loadLeads();
+    return;
+  }
+  // A click anywhere else puts an open filter away, then does what it was going to do.
+  if (S.leads.dd && !hit('.lsel')) openFilter('');
   if (hit('[data-signout]')) {
     const back = (): void => {
       window.location.href = '/login';
@@ -1205,6 +1293,7 @@ document.addEventListener('click', (e) => {
     if (!isCategoryFilter(next)) return;
     S.cat = next;
     closeAll();
+    S.leads.dd = '';
     S.leads.res = null;
     S.leads.page = 1;
     render();
@@ -1740,20 +1829,6 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('change', (e) => {
   const input = e.target;
-  if (input instanceof HTMLSelectElement && input.id === 'lmain') {
-    S.leads.main = input.value;
-    S.leads.page = 1;
-    render();
-    loadLeads();
-    return;
-  }
-  if (input instanceof HTMLSelectElement && input.id === 'lowner') {
-    S.leads.owner = input.value;
-    S.leads.page = 1;
-    render();
-    loadLeads();
-    return;
-  }
   if (!(input instanceof HTMLInputElement) || input.id !== 'f-file') return;
   const file = input.files && input.files[0];
   if (!file) return;
