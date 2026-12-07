@@ -108,8 +108,10 @@ tbody tr.click:hover{background:var(--hover)}
 .dotl.off i{background:var(--faint)}
 .sb{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.lsel select{height:36px;border:1px solid var(--line2);border-radius:9px;background:#fff;padding:0 30px 0 12px;font:inherit;font-weight:500;color:var(--fg);max-width:240px}
-.lsel select:hover{background:var(--hover)}
+.lsels{display:flex;gap:10px;min-width:0}
+.lsel{min-width:0}
+.lsel select{-webkit-appearance:none;appearance:none;height:36px;border:1px solid var(--line2);border-radius:9px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235b6472' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center/10px 6px;padding:0 34px 0 12px;font:inherit;font-weight:500;color:var(--fg);max-width:240px;text-overflow:ellipsis}
+.lsel select:hover{background-color:var(--hover)}
 .lhas{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .lh{border:1px solid var(--line2);background:#fff;border-radius:9px;height:36px;padding:0 13px;font-weight:500;color:var(--muted)}
 .lh:hover{background:var(--hover)}
@@ -191,6 +193,9 @@ tbody tr.click:hover{background:var(--hover)}
 }
 
 @media (max-width:900px){
+  .lsels{width:100%;gap:8px}
+  .lsel{flex:1 1 0}
+  .lsel select{width:100%;max-width:none}
   /* The bar is as tall as its content; without this the spare height of a short page is shared out and the bar stretches. */
   .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   .side{position:sticky;height:auto;flex-direction:row;align-items:center;overflow-x:auto;padding:10px max(16px,env(safe-area-inset-left,0px));gap:4px;z-index:20}
