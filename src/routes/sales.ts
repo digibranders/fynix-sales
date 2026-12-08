@@ -17,6 +17,7 @@ import type { ClaimDto } from '../domain.js';
 import { loadOwnCoupons } from '../coupons.js';
 import { syncInvalidContacts } from '../invalidcontacts.js';
 import { buildReport, currentMonth, monthRange, shiftMonth, totalsOf } from './reports.js';
+import { bulkAssign } from '../bulkassign.js';
 
 interface WorkspaceRow {
   id: string;
@@ -57,6 +58,9 @@ interface ClaimLite {
 }
 
 const claimBody = z.object({ leadId: z.string().min(1).max(64), workspaceId: z.string().min(1).max(80) });
+/** The most leads a salesperson can take in one go, so the open pool is not swept up by one tap. */
+const MAX_BULK_CLAIM = 50;
+const bulkClaimBody = z.object({ workspaceId: z.string().min(1).max(80), leadIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_BULK_CLAIM) });
 const patchBody = z
   .object({
     status: z.enum(STAGES).optional(),
@@ -274,6 +278,29 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
     });
     reply.status(201);
     return await claimDto(db, result);
+  });
+
+  app.post('/api/sales/claims/bulk', async (request) => {
+    const user = salesUser(request);
+    // Taking several leads at once is offered to Reach salespeople only for now.
+    if (user.category !== 'reach') throw new HttpError(403, 'forbidden', 'Taking several leads at once is not available for your team yet.');
+    const body = bulkClaimBody.parse(request.body);
+    const member = await one<{ workspace_id: string }>(db, 'SELECT workspace_id FROM workspace_members WHERE workspace_id = ? AND user_id = ?', [body.workspaceId, user.id]);
+    if (!member) throw new HttpError(404, 'not_found', 'You do not work in that service.');
+    const { claimed } = await bulkAssign(db, user.name, {
+      workspaceId: body.workspaceId,
+      ownerId: user.id,
+      move: false,
+      dryRun: false,
+      selection: { kind: 'ids', leadIds: body.leadIds },
+      describe: (total) => `${user.name} claimed ${total} ${total === 1 ? 'lead' : 'leads'}`,
+    });
+    const dtos = await claimDtos(db, claimed.map((c) => c.id));
+    const taken = new Set(claimed.map((c) => c.leadId));
+    return {
+      claims: claimed.map((c) => ({ leadId: c.leadId, claim: dtos.get(c.id) })),
+      gone: [...new Set(body.leadIds)].filter((id) => !taken.has(id)),
+    };
   });
 
   app.patch<{ Params: { id: string } }>('/api/sales/claims/:id', async (request) => {

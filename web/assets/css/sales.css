@@ -1020,3 +1020,24 @@ textarea:hover{border-color:var(--faint)}
 .m-head h2{overflow-wrap:anywhere}
 .opt .oc{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;flex:none}
 .opt .oc + .ck{margin-left:0}
+
+/* taking several leads at once */
+th.c-ck,td.c-ck{width:30px;cursor:pointer}
+.c-ck input{display:block;width:14px;height:14px;margin:0;accent-color:var(--ink);cursor:pointer}
+tr.lead-row.picked{background:var(--hover)}
+.selbar{position:sticky;bottom:16px;z-index:25;display:flex;align-items:center;gap:14px;width:max-content;max-width:100%;margin:12px auto 0;padding:7px 7px 7px 18px;border-radius:14px;background:var(--ink);color:var(--ink-fg);box-shadow:0 10px 30px rgba(15,27,45,.28)}
+.selbar b{font-weight:600;white-space:nowrap}
+.selbar button{font:inherit;cursor:pointer;white-space:nowrap}
+.selbar-clear{border:0;background:none;color:inherit;opacity:.72;padding:6px 4px}
+.selbar-clear:hover{opacity:1}
+.selbar-go{border:0;border-radius:9px;background:var(--ink-fg);color:var(--ink);font-weight:600;padding:8px 14px}
+.selbar-go.armed{background:#2563eb;color:#fff}
+.selbar-go:disabled{opacity:.6;cursor:default}
+@media (max-width:820px){
+  /* where there is a tick box it takes the serial number's place, so the card keeps its width; the whole strip is tappable */
+  tbody td.c-ck{grid-area:sr;align-self:stretch;display:flex;align-items:center;width:auto;min-height:40px}
+  tbody td.c-ck + td.c-sr{display:none}
+  .selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + min(env(safe-area-inset-bottom,0px),16px));max-width:calc(100% - 24px);margin:0}
+  /* room to scroll the page numbers out from under the bar */
+  #view:has(.selbar) .pager{margin-bottom:68px}
+}
