@@ -19,7 +19,7 @@
 /* keep room for the scrollbar, so switching between a long tab and a short one never nudges the page sideways */
 html{scrollbar-gutter:stable}
 /* the room beside the dark top bar is dark too, so the bar still reaches the edge of the window */
-html{background:linear-gradient(var(--nav) 0,var(--nav) 56px,var(--bg) 56px)}
+html{background:var(--bg) linear-gradient(var(--nav),var(--nav)) 0 0/100% 56px no-repeat}
 /* the phone layout is edge to edge, so it keeps no room for a scrollbar */
 @media (max-width:820px){html{scrollbar-gutter:auto;background:var(--bg)}}
 /* slim light scrollbars (dropdown lists, wide tables) */
