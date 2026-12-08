@@ -420,6 +420,8 @@ html.theme-fade *,html.theme-fade *::before,html.theme-fade *::after{transition:
 .note-edit{background:none;border:0;padding:2px 0 2px 8px;color:var(--muted);font-size:12px;cursor:pointer;flex:none}
 .note-edit:hover{color:var(--fg);text-decoration:underline}
 .tl2-note.editing{flex-direction:column;align-items:stretch;gap:0}
+.tle .tl2-note{margin:0}
+.tle .tl2-note.editing{margin-top:6px}
 .note-ta{width:100%;min-height:76px;border:1px solid var(--line2);border-radius:9px;padding:8px 10px;font:inherit;font-size:14px;background:var(--bg);color:var(--fg);resize:vertical}
 .note-ta:focus{outline:none;border-color:var(--fg)}
 .note-act{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}

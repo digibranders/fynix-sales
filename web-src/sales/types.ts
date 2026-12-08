@@ -244,6 +244,8 @@ export interface QueueGroup {
 }
 
 export interface ActivityNote {
+  /** Written by the signed-in person, who alone may change it. */
+  mine: boolean;
   id: number;
   text: string;
   t: number;
