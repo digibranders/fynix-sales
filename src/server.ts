@@ -1,6 +1,6 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
-import { openDb } from './db.js';
+import { fillStateNames, openDb } from './db.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -18,6 +18,13 @@ async function main(): Promise<void> {
 
   await app.listen({ host: config.host, port: config.port });
   console.log(`Fynix Sales is running at http://${config.host}:${config.port}`);
+
+  // Runs once after an upgrade. It is not waited for, so a large table cannot delay the app past its health check.
+  void fillStateNames(db)
+    .then((filled) => {
+      if (filled > 0) console.log(`Worked out the state of ${filled} leads`);
+    })
+    .catch((error: unknown) => console.error('Could not work out the state of older leads', error));
 }
 
 main().catch((error: unknown) => {

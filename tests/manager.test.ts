@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
 import { openDb } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 const CSV = [
@@ -135,7 +136,7 @@ describe('manager', () => {
     const nisha = await login('nisha@fynix.test');
 
     // Priya claims 5 leads in Scale Website
-    const bootSales = (await call(priya, 'GET', '/api/sales/bootstrap')).body as {
+    const bootSales = (await salesView(app, priya)).body as {
       leads: { id: string; open: string[] }[];
     };
     const openLeads = bootSales.leads.filter((l) => l.open.includes('scale-website')).slice(0, 5);
@@ -205,7 +206,7 @@ describe('manager', () => {
     assert.ok(((await priyaIn('period=month'))?.assigned ?? 0) >= 5, 'this month counts what she was given');
 
     // Priya (salesperson) bootstrap also reflects the verified status on the claims
-    const bootSalesAfter = (await call(priya, 'GET', '/api/sales/bootstrap')).body as {
+    const bootSalesAfter = (await salesView(app, priya)).body as {
       leads: { id: string; work: Record<string, { verified: number; verificationNote: string | null }> }[];
     };
     for (let i = 0; i < 3; i++) {

@@ -14,11 +14,11 @@ import { canPop, unreadMessages } from './sales/popup.js';
 import type { Busy } from './sales/popup.js';
 import type {
   ActivityItem, AppState, Bootstrap, Claim, ClaimComment, DdId, DdItem, FilterDrawerState, FoundNote, GbcCategory,
-  GbcData, KpiPeriod, Lead, Me, Message, Notice, NoticeItem, OwnCoupon, OwnNote, QueueGroup, Report, ServerLead, Service, Tab, Targets,
+  GbcData, KpiPeriod, Lead, Me, Message, Notice, NoticeItem, OwnCoupon, OwnNote, QueueGroup, Report, ServerLead, Service, Tab, Targets, OpenFacets, OpenPage,
 } from './sales/types.js';
 import {
   SL, agoText, catLabel, dayOffset, diffDays, domain, esc, fmtAt, fuFull, fuText, has, pad2, plural, safeUrl,
-  sclass, shiftM, socialLabel, stateOf, sysText, toTitleCase, ucfirst, waLinkOf, monthKey,
+  sclass, shiftM, socialLabel, sysText, toTitleCase, ucfirst, waLinkOf, monthKey,
 } from './sales/util.js';
 
 /** Fields a claim can change from the Assigned panel. */
@@ -128,9 +128,20 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     r.personalNumber = r.personalNumber || '';
     r.keywords = r.keywords || '';
     r.linkedin = r.linkedin || '';
-    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1, st: stateOf(r.state || '', r.addr || '', r.city || '') });
+    return Object.assign(r, { grp: has(CAT_GROUP, r.cat) ? CAT_GROUP[r.cat] : -1, st: r.st || '' });
   }
+  /* The leads this person is working on, plus the open ones fetched so far. */
   const LEADS: Lead[] = DATA.leads.map(prepLead);
+  const OPEN_COUNTS: Record<string, number> = { ...DATA.openCounts };
+  /** Adds leads to what the page knows about, replacing older copies. */
+  function remember(rows: ServerLead[]): void {
+    rows.forEach((r) => {
+      const lead = prepLead(r);
+      const at = LEADS.findIndex((l) => l.id === lead.id);
+      if (at < 0) LEADS.push(lead);
+      else LEADS[at] = lead;
+    });
+  }
 
   /* The Scale dashboard has no area or category filter. */
   function hasFullFilters(): boolean {
@@ -247,9 +258,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       return !!w && w.owner === state.user;
     });
   }
-  function open_(): Lead[] {
-    return LEADS.filter((l) => l.open.indexOf(state.service) > -1);
-  }
   function alsoHtml(l: Lead): string {
     const s = Object.keys(l.work).filter((k) => k !== state.service && l.work[k].owner === state.user);
     return s.length ? '<div class="sm">Also yours in ' + s.map((k) => esc(svc(k).name)).join(', ') + '</div>' : '';
@@ -347,6 +355,103 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (state.tab !== 'info' && fd.open) closeDrawer(true);
   }
 
+  /* ---------- open leads, fetched a screenful at a time ---------- */
+  /** The page of open leads last received, and the choices it answers. */
+  let shown: { key: string; page: number; open: number; total: number; ids: string[] } | null = null;
+  let facets: { service: string; data: OpenFacets } | null = null;
+  let wantedPage = '';
+  let wantedFacets = '';
+  let failedPage = '';
+  let pageSeq = 0;
+  let pageTimer = 0;
+  let sentSearch = '';
+  /** The filters the ticked leads were chosen under. */
+  let pickedFor = '';
+
+  function filterParams(): URLSearchParams {
+    const p = new URLSearchParams({ service: state.service });
+    const q = state.q.trim();
+    if (q) p.set('q', q);
+    if (hasFullFilters()) {
+      if (state.area) p.set('state', state.area);
+      if (state.grp !== '') p.set('group', String(state.grp));
+    }
+    const offered = needChoices().map((n) => n[0]);
+    const need = state.need.filter((k) => offered.indexOf(k) > -1);
+    const without = state.without.filter((k) => offered.indexOf(k) > -1);
+    if (need.length) p.set('need', need.join(','));
+    if (without.length) p.set('without', without.join(','));
+    return p;
+  }
+  function pageKey(): string {
+    const p = filterParams();
+    p.set('page', String(state.page));
+    return p.toString();
+  }
+  /** How many leads match, once the answer for the current choices is in. */
+  function matchText(): string {
+    return shown && shown.key === pageKey() ? plural(shown.total) : 'leads';
+  }
+  function currentFacets(): OpenFacets | null {
+    return facets && facets.service === state.service ? facets.data : null;
+  }
+  /** Something was claimed or changed: keep what is on screen, but ask again. */
+  function staleOpen(): void {
+    if (shown) shown = { ...shown, key: '' };
+    facets = null;
+    failedPage = '';
+  }
+  function fetchFacets(): void {
+    const service = state.service;
+    if (wantedFacets === service) return;
+    wantedFacets = service;
+    api<OpenFacets>('GET', '/api/sales/leads/facets?service=' + encodeURIComponent(service)).then((data) => {
+      wantedFacets = '';
+      facets = { service, data };
+      if (service !== state.service) return;
+      if (fd.open) renderDrawer();
+      else if (state.tab === 'info' && (state.open === 'area' || state.open === 'grp')) renderInfo();
+    }).catch(() => {
+      wantedFacets = '';
+    });
+  }
+  function fetchPage(key: string): void {
+    const seq = ++pageSeq;
+    api<OpenPage>('GET', '/api/sales/leads?' + key).then((res) => {
+      if (seq !== pageSeq) return;
+      if (wantedPage === key) wantedPage = '';
+      remember(res.leads);
+      const answered = new URLSearchParams(key);
+      const service = answered.get('service') ?? '';
+      OPEN_COUNTS[service] = res.open;
+      if (pageKey() === key) state.page = res.page;
+      answered.set('page', String(res.page));
+      shown = { key: answered.toString(), page: res.page, open: res.open, total: res.total, ids: res.leads.map((l) => l.id) };
+      if (state.tab === 'info') renderInfo();
+      if (fd.open) syncDrawerNeeds();
+    }).catch((e: unknown) => {
+      if (seq !== pageSeq) return;
+      if (wantedPage === key) wantedPage = '';
+      failedPage = key;
+      if (state.tab === 'info') renderInfo();
+      failToast(e);
+    });
+  }
+  function ensureOpen(): void {
+    if (!currentFacets()) fetchFacets();
+    const key = pageKey();
+    if ((shown && shown.key === key) || wantedPage === key || failedPage === key) return;
+    wantedPage = key;
+    window.clearTimeout(pageTimer);
+    const search = state.q.trim();
+    /* wait for a pause in typing before searching */
+    const delay = search === sentSearch ? 0 : 250;
+    pageTimer = window.setTimeout(() => {
+      sentSearch = search;
+      fetchPage(key);
+    }, delay);
+  }
+
   /* ---------- Leads tab ---------- */
   /* Maps-style imports put the store name in the title column; a job title that just repeats the name is left out. */
   function jobTitleOf(l: Lead): string {
@@ -359,16 +464,22 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return h || '<span class="dash">—</span>';
   }
   function renderInfo(): void {
-    const all = open_();
-    const rows = all.filter((l) => {
-      return (!state.area || !hasFullFilters() || l.st === state.area) && (state.grp === '' || !hasFullFilters() || l.grp === state.grp) && (!state.cat || !hasFullFilters() || l.cat === state.cat) && needOk(l) &&
-        matchQ(l);
-    });
-    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-    if (state.page >= pages) state.page = pages - 1;
-    const slice = rows.slice(state.page * PAGE, state.page * PAGE + PAGE);
-    const listed = new Set(rows.map((l) => l.id));
-    state.picked = state.picked.filter((id) => listed.has(id));
+    const filtersNow = filterParams().toString();
+    if (filtersNow !== pickedFor) {
+      pickedFor = filtersNow;
+      state.picked = [];
+      state.pickArmed = false;
+    }
+    ensureOpen();
+    const key = pageKey();
+    const loading = !shown || shown.key !== key;
+    const failed = failedPage === key;
+    const slice = (shown ? shown.ids : []).map((id) => byId(id)).filter((l): l is Lead => !!l && l.open.indexOf(state.service) > -1);
+    const total = shown ? shown.total : 0;
+    const openTotal = shown ? shown.open : (OPEN_COUNTS[state.service] ?? 0);
+    const first = shown ? shown.page * PAGE : 0;
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    const countText = shown ? total + ' of ' + openTotal + ' leads' : openTotal + ' leads';
     const isPicked = (id: string): boolean => state.picked.indexOf(id) > -1;
     const pickCell = (l: Lead): string =>
       canPickMany() ? '<td class="c-ck" data-pickcell="' + l.id + '"><input type="checkbox"' + (isPicked(l.id) ? ' checked' : '') + ' aria-label="Select ' + esc(toTitleCase(l.name)) + '"></td>' : '';
@@ -377,15 +488,20 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     let h = '<div class="head"><h1>Leads</h1><span class="sub">' + esc(svcName()) + '</span></div>' +
       '<div class="tools"><div class="tools-d">' +
       (hasFullFilters() ? ddHtml('area', 'Filter by state') + ddHtml('grp', 'Filter by category') : '') + toolsWsHtml() + needsHtml() +
-      '<span class="grow num">' + rows.length + ' of ' + all.length + ' leads</span></div>' +
-      '<div class="tools-p"><div class="tp-row"><span class="num">' + rows.length + ' of ' + all.length + ' leads</span>' +
+      '<span class="grow num">' + countText + '</span></div>' +
+      '<div class="tools-p"><div class="tp-row"><span class="num">' + countText + '</span>' +
       '<button type="button" class="fbtn" id="fbtn" data-fopen aria-label="Filters' + (activeFilters().length ? ', ' + activeFilters().length + ' active' : '') + '" aria-haspopup="dialog" aria-expanded="' + fd.open + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Filters<i class="fb-n" id="fbn">' + (activeFilters().length || '') + '</i></button></div>' +
       '<div class="ftags">' + activeFilters().map((f) => {
         return '<button type="button" class="ftag" data-fclear="' + f[0] + '" aria-label="Remove filter ' + esc(f[1]) + '"><span>' + esc(f[1]) + '</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>';
       }).join('') + '</div></div></div>';
 
-    if (!rows.length) {
-      h += '<div class="tablewrap"><div class="empty"><b>' + (all.length ? 'No leads match' : 'No leads to assign') + '</b>' + (all.length ? 'Clear the search or filters.' : 'New rows appear when the admin imports another file.') + '</div></div>';
+    if (!slice.length) {
+      const empty = failed
+        ? '<b>Could not load the leads</b><button type="button" class="btn" data-retryopen>Try again</button>'
+        : loading
+          ? '<b>Loading leads…</b>'
+          : '<b>' + (openTotal ? 'No leads match' : 'No leads to assign') + '</b>' + (openTotal ? 'Clear the search or filters.' : 'New rows appear when the admin imports another file.');
+      h += '<div class="tablewrap"><div class="empty" role="status">' + empty + '</div></div>';
     } else {
       const headCell = canPickMany()
         ? '<th class="c-ck" data-pickcell=""><input type="checkbox"' + (slice.every((l) => isPicked(l.id)) ? ' checked' : '') + ' aria-label="Select all leads on this page"></th>'
@@ -399,7 +515,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
           const pNum = l.personalNumber || l.phone;
           const w = safeUrl(l.web);
           return '<tr class="lead-row scale-row' + (isPicked(l.id) ? ' picked' : '') + '" data-assign="' + l.id + '" style="cursor:pointer">' + pickCell(l) +
-            '<td class="sr num c-sr">' + (state.page * PAGE + n + 1) + '</td>' +
+            '<td class="sr num c-sr">' + (first + n + 1) + '</td>' +
             '<td class="c-name"><div class="name">' + esc(toTitleCase(l.name)) + '</div>' + (l.company ? '<div class="sm muted comp-m">' + esc(toTitleCase(l.company)) + '</div>' : '') + ((l.area || l.city) ? '<div class="sm muted place">' + esc(toTitleCase(l.area || l.city)) + '</div>' : '') + (l.email.length ? '<div class="sm muted em">' + esc(l.email[0]) + '</div>' : '') + alsoHtml(l) + '</td>' +
             '<td class="c-comp">' + compCell(l, w) + '</td>' +
             '<td class="c-title">' + (jobTitleOf(l) ? esc(toTitleCase(jobTitleOf(l))) : '<span class="dash">—</span>') + '</td>' +
@@ -408,14 +524,14 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
           '</tr>';
         }
         return '<tr class="lead-row' + (isPicked(l.id) ? ' picked' : '') + '" data-assign="' + l.id + '" style="cursor:pointer">' + pickCell(l) +
-          '<td class="sr num c-sr">' + (state.page * PAGE + n + 1) + '</td>' +
+          '<td class="sr num c-sr">' + (first + n + 1) + '</td>' +
           '<td class="c-name"><div class="name">' + esc(toTitleCase(l.name)) + '</div>' + alsoHtml(l) + '</td>' +
           '<td class="r c-act"><button class="btn xs assign" data-assign="' + l.id + '" aria-label="Review and assign ' + esc(toTitleCase(l.name)) + '">Assign</button></td>' +
         '</tr>';
       }).join('');
 
-      h += '<div class="tablewrap"><table>' + tableHead + '<tbody>' + rowsHtml + '</tbody></table></div>' +
-      '<div class="pager"><span>Showing <span class="num">' + (state.page * PAGE + 1) + '–' + (state.page * PAGE + slice.length) + '</span> of <span class="num">' + rows.length + '</span> · ' + PAGE + ' per page</span>' +
+      h += '<div class="tablewrap' + (loading && !failed ? ' loading' : '') + '"><table>' + tableHead + '<tbody>' + rowsHtml + '</tbody></table></div>' +
+      '<div class="pager"><span>Showing <span class="num">' + (first + 1) + '–' + (first + slice.length) + '</span> of <span class="num">' + total + '</span> · ' + PAGE + ' per page</span>' +
       pagerHtml(state.page, pages) + '</div>';
     }
     if (state.picked.length) {
@@ -475,26 +591,19 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
   function ddItems(id: DdId, q: string): { items: DdItem[]; total: number } {
     const ql = q.trim().toLowerCase();
-    const pool = open_();
+    const known = currentFacets();
     const m: Record<string, number> = {};
     let items: DdItem[];
     if (id === 'area') {
-      pool.forEach((l) => {
-        if (l.st) m[l.st] = (m[l.st] || 0) + 1;
-      });
+      Object.assign(m, known?.states ?? {});
       items = Object.keys(m).filter((a) => !ql || a.toLowerCase().indexOf(ql) > -1).map((a) => ({ v: a, l: a, sub: plural(m[a]), n: m[a], w: 0, zero: false }));
       items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
     } else if (id === 'grp') {
-      pool.forEach((l) => {
-        if (l.grp > -1) m[l.grp] = (m[l.grp] || 0) + 1;
-      });
+      Object.assign(m, known?.groups ?? {});
       items = GROUPS.map((g, i) => ({ v: String(i), l: g, sub: plural(m[i] || 0), n: m[i] || 0, w: 0, zero: !m[i] }))
         .filter((x) => (x.n > 0 || ddCurrent('grp') === x.v) && (!ql || x.l.toLowerCase().indexOf(ql) > -1));
       items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
     } else {
-      pool.forEach((l) => {
-        m[l.cat] = (m[l.cat] || 0) + 1;
-      });
       items = CATS.filter((c) => {
         if (state.grp !== '' && c[1] !== state.grp) return false;
         return !ql || (c[0] + ' ' + catLabel(c[0])).toLowerCase().indexOf(ql) > -1;
@@ -517,7 +626,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const beside = id === 'area' || id === 'grp';
     let h = (d.all && !q.trim() ? optHtml('data-v', '', d.all, '', cur === '') : '') + r.items.map((it) => optHtml('data-v', it.v, it.l, beside ? '' : it.sub, cur === it.v, it.zero, undefined, beside ? it.sub : '')).join('');
     h = h.replace(/data-v=/g, 'data-ddopt="' + id + '" data-v=');
-    if (!r.items.length) h += '<div class="sm nores">No match found.</div>';
+    if (!r.items.length) h += '<div class="sm nores">' + (currentFacets() ? 'No match found.' : 'Loading…') + '</div>';
     else if (r.total > r.items.length) h += '<div class="sm nores">Showing ' + r.items.length + ' of ' + r.total + '. Type to narrow down.</div>';
     return h;
   }
@@ -550,7 +659,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   /** The service list popup, shared by the top-bar switcher and the one in the Leads toolbar. */
   function serviceOptions(): string {
     return SERVICES.map((x) => {
-      const free = LEADS.filter((l) => l.open.indexOf(x.id) > -1).length;
+      const free = OPEN_COUNTS[x.id] ?? 0;
       const mineN = LEADS.filter((l) => l.work[x.id] && l.work[x.id].owner === state.user).length;
       return optHtml('data-wsopt', x.id, x.name, free + ' open · ' + mineN + ' assigned', x.id === state.service, false, svcIcon(x));
     }).join('');
@@ -579,6 +688,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       return;
     }
     state.service = id;
+    shown = null;
+    failedPage = '';
     state.picked = [];
     state.pickArmed = false;
     state.selected = null;
@@ -674,15 +785,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /* ---------- Filters drawer (phone) ---------- */
   const fd: FilterDrawerState = { open: false, sec: '', q: '', needOpen: true, withoutOpen: false };
-  function hasField(l: Lead, k: string): boolean {
-    if (k === 'web') return !!safeUrl(l.web);
-    if (k === 'phone') return !!(l.personalNumber || l.phone);
-    return !!(l.email && l.email.length);
-  }
-  function needOk(l: Lead): boolean {
-    return state.need.every((k) => hasField(l, k) || !needChoices().some((n) => n[0] === k)) &&
-      state.without.every((k) => !hasField(l, k) || !needChoices().some((n) => n[0] === k));
-  }
   /* The "Must have" details a person can filter by. Scale leads are found by their company, so Website is not offered. */
   function needChoices(): readonly (readonly [string, string])[] {
     return hasFullFilters() ? NEEDS : NEEDS.filter((n) => n[0] !== 'web');
@@ -742,11 +844,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     });
     return a;
   }
-  function infoRows(): Lead[] {
-    return open_().filter((l) => {
-      return (!state.area || l.st === state.area) && (state.grp === '' || l.grp === state.grp) && (!state.cat || l.cat === state.cat) && needOk(l) && matchQ(l);
-    });
-  }
   function updateFilterBadge(): void {
     const b = document.getElementById('fbtn');
     const n = document.getElementById('fbn');
@@ -788,7 +885,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       wv.textContent = out.length ? out.map((n) => 'No ' + n[1].toLowerCase()).join(', ') : 'Any';
     }
     const cta = d.querySelector('.fd-f .primary');
-    if (cta) cta.textContent = 'Show ' + plural(infoRows().length);
+    if (cta) cta.textContent = 'Show ' + matchText();
     const f = d.querySelector('.fd-f');
     const clear = f && f.querySelector('[data-fdclear]');
     const any = activeFilters().length > 0;
@@ -796,25 +893,25 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (clear && !any) clear.remove();
   }
   function needsDrawerHtml(): string {
-    const pool = open_();
+    const known = currentFacets();
     const on = fd.needOpen;
     const picked = needChoices().filter((n) => state.need.indexOf(n[0]) > -1);
     function row(attr: string, val: string, label: string, sub: string, checked: string, icon: string): string {
       return '<button type="button" class="opt nopt" role="checkbox" aria-checked="' + checked + '" ' + attr + '="' + val + '">' + icon + '<span class="ol"><span>' + label + '</span><span class="sm">' + sub + '</span></span><span class="cbx" aria-hidden="true"></span></button>';
     }
     const rows = needChoices().map((n) => {
-      const c = pool.filter((l) => hasField(l, n[0])).length;
-      return row('data-needopt', n[0], n[1], plural(c), state.need.indexOf(n[0]) > -1 ? 'true' : 'false', '<span class="nic">' + NEED_ICON[n[0]] + '</span>');
+      const c = known ? plural(known.has[n[0]] ?? 0) : '…';
+      return row('data-needopt', n[0], n[1], c, state.need.indexOf(n[0]) > -1 ? 'true' : 'false', '<span class="nic">' + NEED_ICON[n[0]] + '</span>');
     }).join('');
     return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdneed aria-expanded="' + on + '"><span><b>Must have</b><span class="v">' + (picked.length ? esc(picked.map((n) => n[1]).join(', ')) : 'Any') + '</span></span>' + CHEV + '</button>' +
       (on ? '<div class="opts" role="listbox" aria-multiselectable="true">' + rows + '</div>' : '') + '</div>';
   }
   function withoutDrawerHtml(): string {
-    const pool = open_();
+    const known = currentFacets();
     const out = needChoices().filter((n) => state.without.indexOf(n[0]) > -1);
     const rows = needChoices().map((n) => {
-      const c = pool.filter((l) => !hasField(l, n[0])).length;
-      return '<button type="button" class="opt nopt" role="checkbox" aria-checked="' + (state.without.indexOf(n[0]) > -1) + '" data-withoutopt="' + n[0] + '"><span class="nic">' + NEED_ICON[n[0]] + '</span><span class="ol"><span>No ' + n[1].toLowerCase() + '</span><span class="sm">' + plural(c) + '</span></span><span class="cbx" aria-hidden="true"></span></button>';
+      const c = known ? plural(known.open - (known.has[n[0]] ?? 0)) : '…';
+      return '<button type="button" class="opt nopt" role="checkbox" aria-checked="' + (state.without.indexOf(n[0]) > -1) + '" data-withoutopt="' + n[0] + '"><span class="nic">' + NEED_ICON[n[0]] + '</span><span class="ol"><span>No ' + n[1].toLowerCase() + '</span><span class="sm">' + c + '</span></span><span class="cbx" aria-hidden="true"></span></button>';
     }).join('');
     return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdwithout aria-expanded="' + fd.withoutOpen + '"><span><b>Without</b><span class="v">' + (out.length ? esc(out.map((n) => 'No ' + n[1].toLowerCase()).join(', ')) : 'Any') + '</span></span>' + CHEV + '</button>' +
       (fd.withoutOpen ? '<div class="opts" role="listbox" aria-multiselectable="true">' + rows + '</div>' : '') + '</div>';
@@ -822,7 +919,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function renderDrawer(): void {
     const d = document.getElementById('fdrawer');
     if (!d) return;
-    const n = infoRows().length;
     const act = activeFilters().length;
     function acc(id: DdId, title: string): string {
       const on = fd.sec === id;
@@ -831,7 +927,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     }
     d.innerHTML = '<div class="fd-h"><h2>Filters</h2><button type="button" class="fd-x" data-fdclose aria-label="Close filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
       '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? withoutDrawerHtml() + acc('area', 'State') + acc('grp', 'Category') : '') + '</div>' +
-      '<div class="fd-f">' + (act ? '<button type="button" class="btn" data-fdclear>Clear all</button>' : '') + '<button type="button" class="btn primary" data-fdclose>Show ' + plural(n) + '</button></div>';
+      '<div class="fd-f">' + (act ? '<button type="button" class="btn" data-fdclear>Clear all</button>' : '') + '<button type="button" class="btn primary" data-fdclose>Show ' + matchText() + '</button></div>';
   }
   function openDrawer(): void {
     if (fd.open) return;
@@ -1215,6 +1311,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       assigning = false;
       dropOpen(l, wsId);
       l.work[wsId] = created;
+      OPEN_COUNTS[wsId] = Math.max(0, (OPEN_COUNTS[wsId] ?? 1) - 1);
+      staleOpen();
       closeModal();
       state.selected = id;
       state.showDetail = true;
@@ -1227,6 +1325,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       closeModal();
       if (statusOf(e) === 409) {
         dropOpen(l, wsId);
+        staleOpen();
         failToast(e);
         render();
       } else failToast(e);
@@ -1272,6 +1371,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       });
       state.picked = [];
       state.pickArmed = false;
+      OPEN_COUNTS[wsId] = Math.max(0, (OPEN_COUNTS[wsId] ?? 0) - res.claims.length - res.gone.length);
+      staleOpen();
       render();
       const got = res.claims.length;
       toast(
@@ -1814,7 +1915,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const verifiedWon = wonLeads.filter((l) => claim(l).verified === 1).length;
     const unread = notifications().filter((n) => n.unread).length;
     const services = SERVICES.map((x) => {
-      const free = LEADS.filter((l) => l.open.indexOf(x.id) > -1).length;
+      const free = OPEN_COUNTS[x.id] ?? 0;
       const mineN = LEADS.filter((l) => l.work[x.id] && l.work[x.id].owner === state.user).length;
       return '<button type="button" class="pf-row" data-wsopt="' + esc(x.id) + '" aria-pressed="' + (x.id === state.service) + '">' + svcIcon(x) + '<span class="pf-l"><span>' + esc(x.name) + '</span><span class="sm">' + free + ' open · ' + mineN + ' assigned</span></span>' + (x.id === state.service ? CHECK : '') + '</button>';
     }).join('');
@@ -2431,6 +2532,11 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       setOpen(state.open === ds(db, 'ddbtn') ? '' : ds(db, 'ddbtn'));
       return;
     }
+    if (closestOf(e, '[data-retryopen]')) {
+      failedPage = '';
+      renderInfo();
+      return;
+    }
     const pc = closestOf(e, '[data-pickcell]');
     if (pc) {
       togglePick(ds(pc, 'pickcell'));
@@ -2731,10 +2837,15 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     refreshing = true;
     api<Bootstrap>('GET', '/api/sales/bootstrap').then((d) => {
       refreshing = false;
+      /* keep the open leads on screen until their fresh copies arrive */
+      const onScreen = (shown?.ids ?? []).map((id) => byId(id)).filter((l): l is Lead => !!l);
       LEADS.length = 0;
-      d.leads.forEach((r) => {
-        LEADS.push(prepLead(r));
+      remember(d.leads);
+      onScreen.forEach((l) => {
+        if (!byId(l.id)) LEADS.push(l);
       });
+      Object.assign(OPEN_COUNTS, d.openCounts);
+      staleOpen();
       SERVICES.length = 0;
       d.workspaces.forEach((w) => {
         SERVICES.push(toService(w));

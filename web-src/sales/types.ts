@@ -48,6 +48,8 @@ export interface Claim {
 
 /** A lead as the server sends it. */
 export interface ServerLead {
+  /** The state the lead is in, worked out by the server; empty when unknown. */
+  st: string;
   id: string;
   pid: string;
   name: string;
@@ -111,7 +113,27 @@ export interface OwnCoupon {
   clients: PayingClient[];
 }
 
+/** GET /api/sales/leads: one page of a service's open leads. */
+export interface OpenPage {
+  /** Everything open in the service. */
+  open: number;
+  /** How many of those match the filters. */
+  total: number;
+  page: number;
+  leads: ServerLead[];
+}
+
+/** GET /api/sales/leads/facets: the counts shown next to each filter choice. */
+export interface OpenFacets {
+  open: number;
+  has: Record<string, number>;
+  states: Record<string, number>;
+  groups: Record<string, number>;
+}
+
 export interface Bootstrap {
+  /** How many open leads each service has. */
+  openCounts: Record<string, number>;
   me: Me;
   category: string;
   workspaces: Workspace[];

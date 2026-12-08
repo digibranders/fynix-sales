@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
 import { all, one, openDb, run } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 const CSV = [
@@ -45,7 +46,7 @@ async function newSeller(category: 'scale' | 'reach', workspaces: string[]): Pro
 
 /** Gives the person a lead in a service, at a stage, with a note, the way they would have worked it. */
 async function giveLead(seller: { cookie: string }, workspaceId: string, status = 'New'): Promise<string> {
-  const boot = (await call(seller.cookie, 'GET', '/api/sales/bootstrap')).body as { leads: { id: string; open: string[] }[] };
+  const boot = (await salesView(app, seller.cookie)).body as { leads: { id: string; open: string[] }[] };
   const lead = boot.leads.find((l) => l.open.includes(workspaceId));
   assert.ok(lead, 'a free lead');
   const claimed = await call(seller.cookie, 'POST', '/api/sales/claims', { leadId: lead.id, workspaceId });
@@ -93,7 +94,7 @@ describe('removing someone who still owns leads', () => {
     assert.ok(log.some((t) => t.includes('released 3 leads from Temp Seller')), log.join(' | '));
     // the released leads are free for someone else to claim
     const other = await newSeller('scale', ['scale-website']);
-    const boot = (await call(other.cookie, 'GET', '/api/sales/bootstrap')).body as { leads: { open: string[] }[] };
+    const boot = (await salesView(app, other.cookie)).body as { leads: { open: string[] }[] };
     assert.ok(boot.leads.filter((l) => l.open.includes('scale-website')).length >= 3);
   });
 
@@ -117,7 +118,7 @@ describe('removing someone who still owns leads', () => {
     assert.ok(notes.some((n) => n.system === 1 && /^Reassigned from Temp Seller \d+ to Temp Seller \d+\.$/.test(n.text)), 'a line says who it came from');
     const events = await all(db, 'SELECT status FROM claim_events WHERE claim_id = ?', [b]);
     assert.ok(events.length >= 2, 'stage history is kept');
-    const mine = (await call(taker.cookie, 'GET', '/api/sales/bootstrap')).body as { leads: { work: Record<string, { owner: string }> }[] };
+    const mine = (await salesView(app, taker.cookie)).body as { leads: { work: Record<string, { owner: string }> }[] };
     assert.ok(mine.leads.filter((l) => Object.values(l.work).some((w) => w.owner === taker.id)).length >= 2, 'the new owner sees them');
   });
 
@@ -131,7 +132,7 @@ describe('removing someone who still owns leads', () => {
     const row = await one<{ active: number }>(db, 'SELECT active FROM users WHERE id = ?', [leaver.id]);
     assert.equal(row?.active, 0);
     assert.equal(Number((await one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [taker.id]))?.n), 1);
-    assert.equal((await call(leaver.cookie, 'GET', '/api/sales/bootstrap')).status, 401, 'signed out');
+    assert.equal((await salesView(app, leaver.cookie)).status, 401, 'signed out');
   });
 
   it('can release when deactivating', async () => {

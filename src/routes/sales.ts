@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppContext } from '../app.js';
 import type { SessionUser } from '../auth.js';
 import type { Category, Db } from '../db.js';
-import { all, inClause, newId, one, run, tx } from '../db.js';
+import { all, newId, one, run, tx } from '../db.js';
 import {
   HttpError,
   STAGES,
@@ -13,10 +13,11 @@ import {
   isDateKey,
   logActivity,
 } from '../domain.js';
-import type { ClaimDto } from '../domain.js';
 import { loadOwnCoupons } from '../coupons.js';
 import { syncInvalidContacts } from '../invalidcontacts.js';
 import { buildReport, currentMonth, monthRange, shiftMonth, totalsOf } from './reports.js';
+import { DETAILS, loadSalesLeads, openCounts, openFacets, openPage } from '../openleads.js';
+import type { Detail } from '../openleads.js';
 import { bulkAssign } from '../bulkassign.js';
 
 interface WorkspaceRow {
@@ -26,41 +27,26 @@ interface WorkspaceRow {
   icon: string;
   color: string;
 }
-interface LeadRow {
-  id: string;
-  external_id: string;
-  name: string;
-  google_category: string;
-  area: string;
-  city: string;
-  address: string;
-  phone: string;
-  website: string;
-  emails: string;
-  whatsapp: string;
-  hours: string;
-  company: string;
-  job_title: string;
-  personal_number: string;
-  keywords: string;
-  linkedin_url: string;
-  country: string;
-  state: string;
-  social_links: string;
-  workspace_id: string;
-  archived: boolean;
-}
-interface ClaimLite {
-  id: string;
-  lead_id: string;
-  workspace_id: string;
-  owner_id: string;
-}
 
 const claimBody = z.object({ leadId: z.string().min(1).max(64), workspaceId: z.string().min(1).max(80) });
 /** The most leads a salesperson can take in one go, so the open pool is not swept up by one tap. */
 const MAX_BULK_CLAIM = 50;
 const bulkClaimBody = z.object({ workspaceId: z.string().min(1).max(80), leadIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_BULK_CLAIM) });
+/** A comma-separated list of contact details; anything unknown is ignored. */
+const details = z
+  .string()
+  .max(40)
+  .default('')
+  .transform((v) => v.split(',').filter((x): x is Detail => (DETAILS as string[]).includes(x)));
+const openLeadsQuery = z.object({
+  service: z.string().min(1).max(80),
+  q: z.string().max(100).default(''),
+  state: z.string().max(60).default(''),
+  group: z.coerce.number().int().min(0).max(200).optional(),
+  need: details,
+  without: details,
+  page: z.coerce.number().int().min(0).max(100_000).default(0),
+});
 const patchBody = z
   .object({
     status: z.enum(STAGES).optional(),
@@ -74,15 +60,6 @@ const noteBody = z.object({
 const editNoteBody = z.object({ text: z.string().trim().min(1, 'Write a note first.').max(2000) });
 const readBody = z.object({ keys: z.array(z.string().min(1).max(200)).max(300) });
 const reportQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-11.').optional() });
-
-function parseJsonArray(text: string): string[] {
-  try {
-    const value: unknown = JSON.parse(text);
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 function salesUser(request: FastifyRequest): SessionUser & { category: Category } {
   const user = request.user;
@@ -115,76 +92,13 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
       [user.id],
     );
     const workspaceIds = workspaces.map((w) => w.id);
-    const leads: Record<string, unknown>[] = [];
-
-    if (workspaceIds.length > 0) {
-      const marks = inClause(workspaceIds);
-      const rows = await all<LeadRow>(
-        db,
-        `SELECT l.id, l.external_id, l.name, l.google_category, l.area, l.city, l.address, l.phone, l.website,
-                l.emails, l.whatsapp, l.hours, l.company, l.job_title, l.personal_number, l.keywords,
-                l.linkedin_url, l.country, l.state, l.social_links, wl.workspace_id, (s.archived_at IS NOT NULL) AS archived
-           FROM leads l JOIN workspace_lists wl ON wl.list_id = l.list_id JOIN lists s ON s.id = l.list_id
-          WHERE wl.workspace_id IN (${marks})
-          ORDER BY lower(l.name), l.id`,
-        workspaceIds,
-      );
-      const claims = await all<ClaimLite>(
-        db,
-        `SELECT id, lead_id, workspace_id, owner_id FROM claims WHERE workspace_id IN (${marks})`,
-        workspaceIds,
-      );
-      const claimByPair = new Map(claims.map((c) => [`${c.lead_id}|${c.workspace_id}`, c]));
-      const dtos = await claimDtos(
-        db,
-        claims.filter((c) => c.owner_id === user.id).map((c) => c.id),
-      );
-
-      const byLead = new Map<string, { row: LeadRow; open: string[]; work: Record<string, ClaimDto> }>();
-      for (const row of rows) {
-        const claim = claimByPair.get(`${row.id}|${row.workspace_id}`);
-        if (claim && claim.owner_id !== user.id) continue; // taken by someone else: no trace of it
-        if (!claim && row.archived) continue; // deactivated list: nothing new to claim, work already claimed carries on
-        let entry = byLead.get(row.id);
-        if (!entry) {
-          entry = { row, open: [], work: {} };
-          byLead.set(row.id, entry);
-        }
-        if (!claim) {
-          entry.open.push(row.workspace_id);
-        } else {
-          const dto = dtos.get(claim.id);
-          if (dto) entry.work[row.workspace_id] = dto;
-        }
-      }
-      for (const { row, open, work } of byLead.values()) {
-        if (open.length === 0 && Object.keys(work).length === 0) continue;
-        leads.push({
-          id: row.id,
-          pid: row.external_id,
-          name: row.name,
-          cat: row.google_category,
-          area: row.area,
-          city: row.city,
-          addr: row.address,
-          phone: row.phone,
-          web: row.website,
-          email: parseJsonArray(row.emails),
-          wa: row.whatsapp,
-          hrs: parseJsonArray(row.hours),
-          company: row.company || '',
-          title: row.job_title || '',
-          personalNumber: row.personal_number || '',
-          keywords: row.keywords || '',
-          linkedin: row.linkedin_url || '',
-          country: row.country || '',
-          state: row.state || '',
-          social: parseJsonArray(row.social_links),
-          open,
-          work,
-        });
-      }
-    }
+    // Only the leads this person is working on come with the page; open ones are fetched a screenful at a time.
+    const claimed = await all<{ lead_id: string }>(
+      db,
+      `SELECT DISTINCT c.lead_id FROM claims c JOIN workspace_members m ON m.workspace_id = c.workspace_id AND m.user_id = c.owner_id WHERE c.owner_id = ?`,
+      [user.id],
+    );
+    const leads = await loadSalesLeads(db, user.id, workspaceIds, claimed.map((c) => c.lead_id));
 
     const notices = (await all<{ id: string; workspace_id: string; title: string; sub: string; at: number }>(
       db,
@@ -210,12 +124,34 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
       category: user.category,
       workspaces,
       leads,
+      openCounts: await openCounts(db, workspaceIds),
       notices,
       messages,
       reads,
       targets,
       coupons: await loadOwnCoupons(db, user.id),
     };
+  });
+
+  /** The services this salesperson works in; the one asked for must be among them. */
+  async function memberOf(userId: string, service: string): Promise<string[]> {
+    const ids = (await all<{ workspace_id: string }>(db, 'SELECT workspace_id FROM workspace_members WHERE user_id = ?', [userId])).map((m) => m.workspace_id);
+    if (!ids.includes(service)) throw new HttpError(404, 'not_found', 'You do not work in that service.');
+    return ids;
+  }
+
+  app.get('/api/sales/leads', async (request) => {
+    const user = salesUser(request);
+    const query = openLeadsQuery.parse(request.query);
+    const ids = await memberOf(user.id, query.service);
+    return openPage(db, user.id, ids, query.service, { q: query.q, state: query.state, group: query.group ?? null, need: query.need, without: query.without, page: query.page });
+  });
+
+  app.get('/api/sales/leads/facets', async (request) => {
+    const user = salesUser(request);
+    const { service } = openLeadsQuery.parse(request.query);
+    await memberOf(user.id, service);
+    return openFacets(db, service);
   });
 
   /** The signed-in salesperson's own numbers for a month, per service, plus the last six months. */

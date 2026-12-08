@@ -8,6 +8,7 @@ import { openDb, run } from '../src/db.js';
 import { sampleScaleCsv, seedDatabase } from '../src/seed.js';
 import { parseLeadsCsv } from '../src/importer.js';
 import { LEAD_COLUMNS } from '../src/domain.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 
@@ -57,7 +58,7 @@ describe('Scale B2B leads data & views', () => {
 
   it('exposes Scale B2B fields to Scale salesperson via bootstrap', async () => {
     const priya = await login('priya@fynix.test');
-    const res = await call(priya, 'GET', '/api/sales/bootstrap');
+    const res = await salesView(app, priya);
     assert.equal(res.status, 200);
     assert.equal(res.body['category'], 'scale');
 
@@ -75,7 +76,7 @@ describe('Scale B2B leads data & views', () => {
 
   it('preserves Reach local store leads for Reach salesperson', async () => {
     const aisha = await login('aisha@fynix.test');
-    const res = await call(aisha, 'GET', '/api/sales/bootstrap');
+    const res = await salesView(app, aisha);
     assert.equal(res.status, 200);
     assert.equal(res.body['category'], 'reach');
 

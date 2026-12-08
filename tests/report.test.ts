@@ -8,6 +8,7 @@ import type { Db } from '../src/db.js';
 import { openDb } from '../src/db.js';
 import { currentMonth } from '../src/routes/reports.js';
 import { seedDatabase } from '../src/seed.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 const CSV = [
@@ -73,7 +74,7 @@ describe('monthly report', () => {
 
   it('counts what each salesperson did in the month, per service, with totals', async () => {
     const priya = await login('priya@fynix.test');
-    const boot = (await json(priya, 'GET', '/api/sales/bootstrap')) as { leads: { id: string; name: string }[] };
+    const boot = (await salesView(app, priya)).body as { leads: { id: string; name: string }[] };
     const [first, second] = boot.leads;
     assert.ok(first && second);
     const claimA = (await json(priya, 'POST', '/api/sales/claims', { leadId: first.id, workspaceId: 'scale-website' })) as { id: string };
@@ -118,7 +119,7 @@ describe('my monthly report (salesperson)', () => {
   it('shows only the signed-in salesperson their own numbers', async () => {
     const rohan = await login('rohan@fynix.test');
     const priya = await login('priya@fynix.test');
-    const boot = (await json(rohan, 'GET', '/api/sales/bootstrap')) as { leads: { id: string; name: string; open: string[] }[] };
+    const boot = (await salesView(app, rohan)).body as { leads: { id: string; name: string; open: string[] }[] };
     const lead = boot.leads.find((l) => l.open.includes('scale-social-media'));
     assert.ok(lead);
     const claim = (await json(rohan, 'POST', '/api/sales/claims', { leadId: lead.id, workspaceId: 'scale-social-media' })) as { id: string };

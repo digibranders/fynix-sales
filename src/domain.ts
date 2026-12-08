@@ -1,3 +1,4 @@
+import { stateOf } from './states.js';
 import type { Category, Db, Params } from './db.js';
 import { all, inClause, one, run } from './db.js';
 import type { ParsedLead } from './importer.js';
@@ -163,7 +164,7 @@ export async function categoryOfWorkspace(db: Db, workspaceId: string): Promise<
 
 export const LEAD_COLUMNS = [
   'id', 'list_id', 'external_id', 'name', 'google_category', 'area', 'city', 'address', 'phone', 'website',
-  'emails', 'whatsapp', 'hours', 'company', 'job_title', 'personal_number', 'keywords', 'linkedin_url', 'country', 'state', 'social_links', 'main_category',
+  'emails', 'whatsapp', 'hours', 'company', 'job_title', 'personal_number', 'keywords', 'linkedin_url', 'country', 'state', 'social_links', 'main_category', 'state_name',
 ] as const;
 
 /** One parsed CSV row, in the same order as LEAD_COLUMNS. */
@@ -172,5 +173,6 @@ export function leadValues(id: string, listId: string, lead: ParsedLead): Params
     id, listId, lead.externalId, lead.name, lead.googleCategory, lead.area, lead.city, lead.address, lead.phone, lead.website,
     JSON.stringify(lead.emails), lead.whatsapp, JSON.stringify(lead.hours), lead.company, lead.jobTitle, lead.personalNumber,
     lead.keywords, lead.linkedinUrl, lead.country, lead.state, JSON.stringify(lead.socialLinks), lead.mainCategory,
+    stateOf(lead.state, lead.address, lead.city),
   ];
 }
