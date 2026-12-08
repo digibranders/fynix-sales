@@ -1452,12 +1452,16 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         h += '<ul class="tline">' + items.slice().reverse().map((c) => {
           const sys = c.by === 'sys';
           const u = sys ? null : user(c.by);
-          return '<li class="tle' + (sys ? ' sys' : '') + '"><div class="c-meta"><b>' + (sys ? 'System' : esc(u ? u.name : 'Teammate')) + '</b><span>' + esc(fmtAt(c.at)) + '</span></div><p class="c-body">' + esc(sys ? sysText(c.text) : c.text) + '</p></li>';
+          return '<li class="tle' + (sys ? ' sys' : '') + '"><div class="c-meta"><b>' + (sys ? 'System' : esc(u ? u.name : 'Teammate')) + '</b><span>' + esc(fmtAt(c.at)) + '</span></div>' + noteHtml({ id: c.id, text: sys ? sysText(c.text) : c.text, t: c.at, edited: c.edited, mine: c.by === state.user }) + '</li>';
         }).join('') + '</ul>';
       }
       h += '</div>';
     }
     return h + '</section>';
+  }
+
+  function stagesHtml(w: Claim): string {
+    return '<h3>Activity by stage</h3>' + stageBlocks(w).map((s) => stageBlock(w, s)).join('');
   }
 
   const MQ_PHONE = media('(max-width:820px)');
@@ -1594,13 +1598,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         host = { stage: c.stage, t: c.at, i: items.length, notes: [] };
         items.push(host);
       }
-      host.notes.push({ id: c.id, text: c.text, t: c.at, edited: c.edited });
+      host.notes.push({ id: c.id, text: c.text, t: c.at, edited: c.edited, mine: c.by === state.user });
     });
     items.sort((a, b) => b.t - a.t || b.i - a.i);
     return items;
   }
   function noteHtml(x: ActivityItem['notes'][number]): string {
-    return '<div class="tl2-note" data-nid="' + x.id + '"><p class="c-body">' + esc(x.text) + (x.edited ? ' <span class="sm">(edited)</span>' : '') + '</p><button type="button" class="note-edit" data-noteedit="' + x.id + '">Edit</button></div>';
+    return '<div class="tl2-note" data-nid="' + x.id + '"><p class="c-body">' + esc(x.text) + (x.edited ? ' <span class="sm">(edited)</span>' : '') + '</p>' + (x.mine ? '<button type="button" class="note-edit" data-noteedit="' + x.id + '">Edit</button>' : '') + '</div>';
   }
   function activityList(items: ActivityItem[]): string {
     return '<ul class="tl2">' + items.map((it) => {
@@ -1627,6 +1631,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (ul) ul.outerHTML = activityList(activityItems(w).slice(0, 5));
     const pu = document.querySelector('#layer .flow-body .tl2');
     if (pu) pu.outerHTML = activityList(activityItems(w).reverse());
+    const stages = document.querySelector('.detail section.sb')?.parentElement;
+    if (stages) {
+      const draft = maybeEl('note', HTMLTextAreaElement)?.value ?? '';
+      stages.innerHTML = stagesHtml(w);
+      const box = maybeEl('note', HTMLTextAreaElement);
+      if (box && draft) box.value = draft;
+    }
   }
   function startEdit(id: number): void {
     const found = findNote(id);
@@ -1785,7 +1796,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       (isPhone()
         ? phoneStage(w, stageOpts) + (fuCol ? '<div class="sf">' + fuCol + '</div>' : '') + phoneActivity(w) + '</div>'
         : '<div class="sf"><div><div class="k">Stage</div>' + stageBox + prog + '</div>' + fuCol + '</div>' +
-          '<div class="d-sec"><h3>Activity by stage</h3>' + stageBlocks(w).map((s) => stageBlock(w, s)).join('') + '</div></div>');
+          '<div class="d-sec">' + stagesHtml(w) + '</div></div>');
   }
 
   /* ---------- Profile (phone bottom bar) ---------- */
