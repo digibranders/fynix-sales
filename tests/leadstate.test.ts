@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseLeadsCsv } from '../src/importer.js';
-import { stateOf } from '../web-src/sales/util.js';
+import { stateOf } from '../src/states.js';
 
 describe('the state of a lead', () => {
   it('uses the lead\'s own state, tidied to the standard spelling', () => {

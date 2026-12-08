@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
 import { openDb } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 const CSV = [
@@ -41,7 +42,7 @@ async function call(cookie: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | '
 }
 
 async function bootstrap(cookie: string): Promise<{ leads: Lead[]; workspaces: { id: string }[]; notices: { title: string }[] }> {
-  const res = await call(cookie, 'GET', '/api/sales/bootstrap');
+  const res = await salesView(app, cookie);
   assert.equal(res.status, 200);
   return res.body as unknown as { leads: Lead[]; workspaces: { id: string }[]; notices: { title: string }[] };
 }
@@ -240,7 +241,7 @@ describe('superadmin', () => {
     assert.equal((await app.inject({ method: 'GET', url: '/api/admin/bootstrap' })).statusCode, 401);
     assert.equal((await app.inject({ method: 'GET', url: '/api/sales/bootstrap' })).statusCode, 401);
     const aarav = await login('aarav@fynix.test');
-    assert.equal((await call(aarav, 'GET', '/api/sales/bootstrap')).status, 403);
+    assert.equal((await salesView(app, aarav)).status, 403);
   });
 
   it('shows both categories with their own workspaces, lists and people', async () => {
@@ -444,7 +445,7 @@ describe('superadmin', () => {
     assert.equal(accepted.statusCode, 200);
     assert.equal(JSON.parse(accepted.body).redirect, '/app');
     const cookie = `ld_session=${accepted.cookies[0]?.value ?? ''}`;
-    assert.equal((await call(cookie, 'GET', '/api/sales/bootstrap')).status, 200, 'signed in straight away');
+    assert.equal((await salesView(app, cookie)).status, 200, 'signed in straight away');
 
     // the link works once
     assert.equal((await app.inject({ method: 'POST', url: `/api/auth/invite/${token}`, payload: { password: 'another-password-9' } })).statusCode, 404);

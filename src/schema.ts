@@ -124,6 +124,8 @@ export const leads = pgTable(
     state: text('state').notNull().default(''),
     /** The main category from the CSV (for example "Fashion & apparel"); empty when the file has none. */
     mainCategory: text('main_category').notNull().default(''),
+    /** The state the lead is in, worked out from its State, address or city; null until worked out. */
+    stateName: text('state_name'),
     /** Every social profile link from the CSV, kept together as a JSON array and shown as one list. */
     socialLinks: text('social_links').notNull().default('[]'),
     /** The phone numbers a salesperson marked Invalid Number, kept here when they are cleared from the lead. */
@@ -136,7 +138,7 @@ export const leads = pgTable(
     invalidEmailAt: ms('email_invalid_at'),
     invalidEmailBy: text('email_invalid_by').references(() => users.id, { onDelete: 'set null' }),
   },
-  (t) => [unique('leads_list_external').on(t.listId, t.externalId), index('idx_leads_list').on(t.listId), index('idx_leads_main_category').on(t.mainCategory)],
+  (t) => [unique('leads_list_external').on(t.listId, t.externalId), index('idx_leads_list').on(t.listId), index('idx_leads_main_category').on(t.mainCategory), index('idx_leads_state_name').on(t.stateName), index('idx_leads_name_order').on(sql`lower(${t.name})`, t.id)],
 );
 
 export const claims = pgTable(

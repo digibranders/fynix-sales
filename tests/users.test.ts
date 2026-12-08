@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
 import { openDb } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
+import { salesView } from './helpers/salesview.js';
 
 const PASSWORD = 'test-password-123';
 const CSV = ['title,category,address,phone,website,place_id', 'Alpha Jewellers,Jewelry store,"Khar West, Mumbai",9820011111,https://alpha.example,p1'].join('\n');
@@ -62,7 +63,7 @@ describe('deleting people', () => {
   it('refuses while the person still owns leads, then deletes once they are released', async () => {
     const aarav = await login('aarav@fynix.test');
     const priya = await login('priya@fynix.test');
-    const boot = (await call(priya, 'GET', '/api/sales/bootstrap')).body as unknown as { leads: { id: string; open: string[] }[]; workspaces: { id: string }[] };
+    const boot = (await salesView(app, priya)).body as unknown as { leads: { id: string; open: string[] }[]; workspaces: { id: string }[] };
     const lead = boot.leads[0];
     const workspaceId = boot.workspaces[0]?.id;
     assert.ok(lead && workspaceId);
@@ -167,7 +168,7 @@ describe('changing category', () => {
   it('will not move someone who still owns leads', async () => {
     const aarav = await login('aarav@fynix.test');
     const aisha = await login('aisha@fynix.test');
-    const boot = (await call(aisha, 'GET', '/api/sales/bootstrap')).body as unknown as { leads: { id: string }[]; workspaces: { id: string }[] };
+    const boot = (await salesView(app, aisha)).body as unknown as { leads: { id: string }[]; workspaces: { id: string }[] };
     const lead = boot.leads[0];
     const workspaceId = boot.workspaces[0]?.id;
     assert.ok(lead && workspaceId);

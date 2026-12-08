@@ -1043,3 +1043,7 @@ tr.lead-row.picked{background:var(--hover)}
   /* room to scroll the page numbers out from under the bar */
   #view:has(.selbar) .pager{margin-bottom:68px}
 }
+
+/* the rows on screen while the next page is on its way */
+.tablewrap.loading{opacity:.55;pointer-events:none;transition:opacity .15s ease .1s}
+.empty .btn{margin-top:10px}

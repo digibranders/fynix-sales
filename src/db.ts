@@ -6,6 +6,7 @@ import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from './schema.js';
+import { stateOf } from './states.js';
 
 export type Param = string | number | null;
 export type Params = Param[];
@@ -52,6 +53,21 @@ async function openPostgres(url: string): Promise<{ runner: Runner; close: () =>
   const orm = drizzlePg(pool, { schema });
   await migratePg(orm, { migrationsFolder: MIGRATIONS });
   return { runner: orm as unknown as Runner, close: () => pool.end() };
+}
+
+/** Works out the state of leads imported before it was stored. Does nothing once every lead has one. */
+export async function fillStateNames(db: Db): Promise<number> {
+  let filled = 0;
+  for (;;) {
+    const rows = await all<{ id: string; state: string; address: string; city: string }>(db, 'SELECT id, state, address, city FROM leads WHERE state_name IS NULL LIMIT 2000');
+    if (rows.length === 0) return filled;
+    await run(
+      db,
+      `UPDATE leads AS l SET state_name = v.name FROM (VALUES ${rows.map(() => '(?::text, ?::text)').join(', ')}) AS v(id, name) WHERE l.id = v.id`,
+      rows.flatMap((r) => [r.id, stateOf(r.state, r.address, r.city)]),
+    );
+    filled += rows.length;
+  }
 }
 
 /** `:memory:` gives a throwaway in-process Postgres (used by the tests); anything else is a Postgres connection URL. */
