@@ -171,6 +171,10 @@ export type KpiPeriod = 'today' | '7d' | 'month';
 export type DdId = 'area' | 'grp' | 'cat';
 
 export interface AppState {
+  /** Open leads ticked on the Leads tab, to be assigned together. */
+  picked: string[];
+  /** The assign button was pressed once and is waiting to be confirmed (a salesperson cannot hand a lead back). */
+  pickArmed: boolean;
   user: string;
   service: string;
   tab: Tab;

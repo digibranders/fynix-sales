@@ -145,6 +145,11 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return hasFullFilters() ? ['web'] : [];
   }
 
+  /* Taking several leads at once is offered to Reach salespeople only for now. */
+  function canPickMany(): boolean {
+    return hasFullFilters();
+  }
+
   /* Scale salespeople work in one place, so they are not offered a service switcher anywhere. */
   function canSwitchService(): boolean {
     return DATA.category !== 'scale' && DATA.me.category !== 'scale';
@@ -161,7 +166,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   const state: AppState = {
     user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
-    kpiPeriod: 'month', read: {}, modal: null,
+    kpiPeriod: 'month', read: {}, modal: null, picked: [], pickArmed: false,
   };
   DATA.reads.forEach((k) => {
     state.read[k] = true;
@@ -362,6 +367,12 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     if (state.page >= pages) state.page = pages - 1;
     const slice = rows.slice(state.page * PAGE, state.page * PAGE + PAGE);
+    const listed = new Set(rows.map((l) => l.id));
+    state.picked = state.picked.filter((id) => listed.has(id));
+    const isPicked = (id: string): boolean => state.picked.indexOf(id) > -1;
+    const pickCell = (l: Lead): string =>
+      canPickMany() ? '<td class="c-ck" data-pickcell="' + l.id + '"><input type="checkbox"' + (isPicked(l.id) ? ' checked' : '') + ' aria-label="Select ' + esc(toTitleCase(l.name)) + '"></td>' : '';
+    const focused = document.activeElement instanceof HTMLInputElement ? document.activeElement.closest<HTMLElement>('[data-pickcell]')?.dataset['pickcell'] : undefined;
 
     let h = '<div class="head"><h1>Leads</h1><span class="sub">' + esc(svcName()) + '</span></div>' +
       '<div class="tools"><div class="tools-d">' +
@@ -376,15 +387,18 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (!rows.length) {
       h += '<div class="tablewrap"><div class="empty"><b>' + (all.length ? 'No leads match' : 'No leads to assign') + '</b>' + (all.length ? 'Clear the search or filters.' : 'New rows appear when the admin imports another file.') + '</div></div>';
     } else {
+      const headCell = canPickMany()
+        ? '<th class="c-ck" data-pickcell=""><input type="checkbox"' + (slice.every((l) => isPicked(l.id)) ? ' checked' : '') + ' aria-label="Select all leads on this page"></th>'
+        : '';
       const tableHead = isScale()
-        ? '<thead><tr><th class="sr">Sr. no</th><th>Person</th><th>Company</th><th>Job Title</th><th>Personal Number</th><th></th></tr></thead>'
-        : '<thead><tr><th class="sr">Sr. no</th><th>Brand</th><th></th></tr></thead>';
+        ? '<thead><tr>' + headCell + '<th class="sr">Sr. no</th><th>Person</th><th>Company</th><th>Job Title</th><th>Personal Number</th><th></th></tr></thead>'
+        : '<thead><tr>' + headCell + '<th class="sr">Sr. no</th><th>Brand</th><th></th></tr></thead>';
 
       const rowsHtml = slice.map((l, n) => {
         if (isScale()) {
           const pNum = l.personalNumber || l.phone;
           const w = safeUrl(l.web);
-          return '<tr class="lead-row scale-row" data-assign="' + l.id + '" style="cursor:pointer">' +
+          return '<tr class="lead-row scale-row' + (isPicked(l.id) ? ' picked' : '') + '" data-assign="' + l.id + '" style="cursor:pointer">' + pickCell(l) +
             '<td class="sr num c-sr">' + (state.page * PAGE + n + 1) + '</td>' +
             '<td class="c-name"><div class="name">' + esc(toTitleCase(l.name)) + '</div>' + (l.company ? '<div class="sm muted comp-m">' + esc(toTitleCase(l.company)) + '</div>' : '') + ((l.area || l.city) ? '<div class="sm muted place">' + esc(toTitleCase(l.area || l.city)) + '</div>' : '') + (l.email.length ? '<div class="sm muted em">' + esc(l.email[0]) + '</div>' : '') + alsoHtml(l) + '</td>' +
             '<td class="c-comp">' + compCell(l, w) + '</td>' +
@@ -393,7 +407,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
             '<td class="r c-act"><button class="btn xs assign" data-assign="' + l.id + '" aria-label="Review and assign ' + esc(toTitleCase(l.name)) + '">Assign</button></td>' +
           '</tr>';
         }
-        return '<tr class="lead-row" data-assign="' + l.id + '" style="cursor:pointer">' +
+        return '<tr class="lead-row' + (isPicked(l.id) ? ' picked' : '') + '" data-assign="' + l.id + '" style="cursor:pointer">' + pickCell(l) +
           '<td class="sr num c-sr">' + (state.page * PAGE + n + 1) + '</td>' +
           '<td class="c-name"><div class="name">' + esc(toTitleCase(l.name)) + '</div>' + alsoHtml(l) + '</td>' +
           '<td class="r c-act"><button class="btn xs assign" data-assign="' + l.id + '" aria-label="Review and assign ' + esc(toTitleCase(l.name)) + '">Assign</button></td>' +
@@ -404,7 +418,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       '<div class="pager"><span>Showing <span class="num">' + (state.page * PAGE + 1) + '–' + (state.page * PAGE + slice.length) + '</span> of <span class="num">' + rows.length + '</span> · ' + PAGE + ' per page</span>' +
       pagerHtml(state.page, pages) + '</div>';
     }
+    if (state.picked.length) {
+      const n = state.picked.length;
+      h += '<div class="selbar" role="region" aria-label="Selected leads"><b>' + n + ' selected</b><button type="button" class="selbar-clear" data-pickclear>Clear</button>' +
+        '<button type="button" class="selbar-go' + (state.pickArmed ? ' armed' : '') + '" data-pickgo' + (assigning ? ' disabled' : '') + '>' + (assigning ? 'Assigning…' : state.pickArmed ? 'Yes, assign ' + n : 'Assign to me') + '</button></div>';
+    }
     view.innerHTML = h;
+    if (focused !== undefined) view.querySelector<HTMLInputElement>('[data-pickcell="' + CSS.escape(focused) + '"] input')?.focus({ preventScroll: true });
     const pop = document.querySelector<HTMLElement>('.tools .pop');
     if (pop) {
       const over = pop.getBoundingClientRect().right - (window.innerWidth - 16);
@@ -559,6 +579,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       return;
     }
     state.service = id;
+    state.picked = [];
+    state.pickArmed = false;
     state.selected = null;
     state.showDetail = false;
     state.q = state.area = state.cat = '';
@@ -1208,6 +1230,59 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         failToast(e);
         render();
       } else failToast(e);
+    });
+  }
+
+  /** The most leads that can be taken in one go; the server enforces the same number. */
+  const MAX_PICK = 50;
+  /** Ticks one lead, or every lead on this page when no id is given. */
+  function togglePick(id: string): void {
+    const page = [...view.querySelectorAll<HTMLElement>('tbody [data-pickcell]')].map((c) => ds(c, 'pickcell'));
+    const ids = id ? [id] : page;
+    const add = !ids.every((x) => state.picked.indexOf(x) > -1);
+    const rest = state.picked.filter((x) => ids.indexOf(x) < 0);
+    const next = add ? [...rest, ...ids] : rest;
+    if (next.length > MAX_PICK) toast('You can take up to ' + MAX_PICK + ' leads at a time');
+    else state.picked = next;
+    state.pickArmed = false;
+    renderInfo();
+  }
+  function assignPicked(): void {
+    if (assigning || !state.picked.length) return;
+    if (!state.pickArmed) {
+      state.pickArmed = true;
+      renderInfo();
+      return;
+    }
+    const wsId = state.service;
+    const leadIds = [...state.picked];
+    assigning = true;
+    renderInfo();
+    api<{ claims: { leadId: string; claim: Claim }[]; gone: string[] }>('POST', '/api/sales/claims/bulk', { workspaceId: wsId, leadIds }).then((res) => {
+      assigning = false;
+      res.claims.forEach((c) => {
+        const l = byId(c.leadId);
+        if (!l) return;
+        dropOpen(l, wsId);
+        l.work[wsId] = c.claim;
+      });
+      res.gone.forEach((id) => {
+        const l = byId(id);
+        if (l) dropOpen(l, wsId);
+      });
+      state.picked = [];
+      state.pickArmed = false;
+      render();
+      const got = res.claims.length;
+      toast(
+        (got ? got + (got === 1 ? ' lead is' : ' leads are') + ' now in Assigned.' : 'None were assigned.') +
+          (res.gone.length ? ' ' + res.gone.length + (res.gone.length === 1 ? ' was' : ' were') + ' already taken.' : ''),
+      );
+    }).catch((e: unknown) => {
+      assigning = false;
+      state.pickArmed = false;
+      render();
+      failToast(e);
     });
   }
 
@@ -2343,6 +2418,21 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const db = closestOf(e, '[data-ddbtn]');
     if (db) {
       setOpen(state.open === ds(db, 'ddbtn') ? '' : ds(db, 'ddbtn'));
+      return;
+    }
+    const pc = closestOf(e, '[data-pickcell]');
+    if (pc) {
+      togglePick(ds(pc, 'pickcell'));
+      return;
+    }
+    if (closestOf(e, '[data-pickgo]')) {
+      assignPicked();
+      return;
+    }
+    if (closestOf(e, '[data-pickclear]')) {
+      state.picked = [];
+      state.pickArmed = false;
+      renderInfo();
       return;
     }
     const a = closestOf(e, '[data-assign]');
