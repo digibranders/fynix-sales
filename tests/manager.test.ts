@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
-import { openDb } from '../src/db.js';
+import { openDb, run } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
 import { salesView } from './helpers/salesview.js';
 
@@ -249,6 +249,14 @@ describe('manager', () => {
     assert.equal((await statsOn(key(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 3))))?.won, 0);
     assert.equal((await call(nisha, 'GET', '/api/manager/bootstrap?period=date')).status, 400);
     assert.equal((await call(nisha, 'GET', '/api/manager/bootstrap?period=date&date=nope')).status, 400);
+
+    // Contacted on the Team page only counts leads claimed in the same period, so it never exceeds Assigned.
+    await run(db, 'UPDATE claims SET created_at = ? WHERE id IN (?, ?)', [Date.now() - 3 * 86_400_000, claimIds[0] ?? '', claimIds[1] ?? '']);
+    const todayStats = ((await call(nisha, 'GET', '/api/manager/bootstrap?period=today')).body as unknown as { people: { name: string; stats: { assigned: number; contacted: number } }[] }).people.find((p) => p.name === 'Priya Sharma')?.stats;
+    assert.equal(todayStats?.assigned, 3, 'two claims were given out earlier');
+    assert.equal(todayStats?.contacted, 3, 'only the three claimed today count as contacted today');
+    const popup = (await call(nisha, 'GET', `/api/manager/people/${priyaId}/leads?period=today`)).body as unknown as { leads: unknown[] };
+    assert.equal(popup.leads.length, todayStats?.contacted, 'the popup lists exactly the leads the number counts');
 
     // Salesperson cannot call verify API
     assert.equal((await call(priya, 'PATCH', `/api/manager/claims/${claimIds[0]}/verify`, { verified: 1 })).status, 403);

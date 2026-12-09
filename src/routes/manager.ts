@@ -145,10 +145,10 @@ export function registerManagerRoutes(app: FastifyInstance, ctx: AppContext): vo
               l.name AS lead_name, l.company AS lead_company, l.job_title AS lead_job_title, l.area AS lead_area, l.phone AS lead_phone,
               w.name AS workspace_name, w.category AS workspace_category
          FROM claims c JOIN leads l ON l.id = c.lead_id JOIN workspaces w ON w.id = c.workspace_id
-        WHERE c.owner_id = ?
+        WHERE c.owner_id = ? AND c.created_at >= ? AND c.created_at < ?
           AND c.id IN (SELECT e.claim_id FROM claim_events e WHERE e.status <> 'New' GROUP BY e.claim_id HAVING MIN(e.at) >= ? AND MIN(e.at) < ?)
         ORDER BY c.last_activity_at DESC, c.id`,
-      [person.id, range.since, range.until],
+      [person.id, range.since, range.until, range.since, range.until],
     );
     const ids = claims.map((c) => c.id);
     const noteRows = ids.length

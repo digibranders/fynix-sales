@@ -192,13 +192,14 @@ export async function loadPeople(db: Db, scope: Category[] | null, since: number
       stats.assigned = assignedInPeriod
         ? await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ? AND created_at >= ? AND created_at < ?', [u.id, since, until])
         : await claimCount(db, 'SELECT COUNT(*) AS n FROM claims WHERE owner_id = ?', [u.id]);
+      // On the manager's Team page Contacted is a share of Assigned, so it only counts leads claimed in the same period.
       stats.contacted = await claimCount(
         db,
         `SELECT COUNT(*) AS n FROM (
            SELECT c.id, MIN(e.at) AS first_at FROM claims c
              JOIN claim_events e ON e.claim_id = c.id AND e.status <> 'New'
-            WHERE c.owner_id = ? GROUP BY c.id) AS firsts WHERE first_at >= ? AND first_at < ?`,
-        [u.id, month, until],
+            WHERE c.owner_id = ?${assignedInPeriod ? ' AND c.created_at >= ? AND c.created_at < ?' : ''} GROUP BY c.id) AS firsts WHERE first_at >= ? AND first_at < ?`,
+        assignedInPeriod ? [u.id, since, until, month, until] : [u.id, month, until],
       );
       for (const [key, stage] of [['meetings', 'Meeting'], ['won', 'Won']] as const) {
         // A paid deal the manager marked False is not a paid deal, so it leaves the Paid count (it stays in Contacted).
