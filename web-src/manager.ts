@@ -323,32 +323,30 @@ function vPersonModal(): string {
   const u = S.leadsUser;
   const items = S.personLeads;
   let body: string;
-  let summary = 'Loading...';
+  let filter = '';
   if (!items) {
     body = '<div class="empty">Loading leads...</div>';
   } else if (items.length === 0) {
-    summary = '0 leads';
     body = '<div class="empty"><b>No contacted leads</b>' + esc(u.name) + ' has not contacted any leads in this period.</div>';
   } else {
     const counts = new Map<string, number>();
     items.forEach((l) => counts.set(l.status, (counts.get(l.status) ?? 0) + 1));
-    summary = items.length + (items.length === 1 ? ' lead' : ' leads') + ' · ' + [...counts.entries()].map(([s, n]) => n + ' ' + stageName(s)).join(' · ');
     const stage = counts.has(S.leadStage) ? S.leadStage : 'all';
     const shown = stage === 'all' ? items : items.filter((l) => l.status === stage);
     const chip = (key: string, label: string, n: number): string =>
       '<button type="button" class="pl-fbtn" data-pl-stage="' + esc(key) + '" aria-pressed="' + (stage === key) + '">' + esc(label) + '<small>' + n + '</small></button>';
-    body =
+    // The stage chips live in the popup header, outside the scrolling list, so they stay in view.
+    filter =
       '<div class="pl-filter" role="group" aria-label="Filter by stage">' +
       chip('all', 'All', items.length) +
       [...counts.entries()].map(([s, n]) => chip(s, stageName(s), n)).join('') +
-      '</div>' +
-      '<div class="pl-list" id="pl-list">' + plCards(shown) +
       '</div>';
+    body = '<div class="pl-list" id="pl-list">' + plCards(shown) + '</div>';
   }
   return (
     '<div class="backdrop" data-close-pl></div>' +
     '<div class="modal verify-modal pl-modal" role="dialog" aria-modal="true" aria-labelledby="pl-title">' +
-    '<div class="modal-h"><div><h2 id="pl-title">Leads · ' + esc(u.name) + '</h2><span class="sub">' + esc(summary) + '</span></div>' +
+    '<div class="modal-h"><div><h2 id="pl-title">Leads · ' + esc(u.name) + '</h2>' + filter + '</div>' +
     '<button type="button" class="modal-close-btn" data-close-pl aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4L4 12"/></svg></button></div>' +
     '<div class="modal-b pl-body">' + body + '</div>' +
     '<div class="modal-f"><button type="button" class="btn dark" data-close-pl>Done</button></div>' +
