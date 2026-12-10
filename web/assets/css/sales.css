@@ -391,6 +391,7 @@ html.theme-fade *,html.theme-fade *::before,html.theme-fade *::after{transition:
 .mst-row{display:flex;align-items:center;gap:10px}
 .mst-cur{font-size:17px;font-weight:600;color:var(--fg)}
 .mst-chg{margin-left:auto}
+.k .saving{margin-left:8px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)}
 .chg{background:none;border:0;color:var(--muted);font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:6px 0}
 .chg:hover{color:var(--fg)}
 .chg .chev{width:10px;height:6px}

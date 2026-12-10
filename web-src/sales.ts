@@ -12,6 +12,8 @@ import {
 import { closestOf, ds, maybeEl, media, prefersReducedMotion, qs } from './sales/dom.js';
 import { canPop, unreadMessages } from './sales/popup.js';
 import type { Busy } from './sales/popup.js';
+import { createStageSaver, restoreStage, withStage } from './sales/stagesave.js';
+import { recentActivity, stagesToShow } from './sales/notesview.js';
 import type {
   ActivityItem, AppState, Bootstrap, Claim, ClaimComment, DdId, DdItem, FilterDrawerState, FoundNote, GbcCategory,
   GbcData, KpiPeriod, Lead, Me, Message, Notice, NoticeItem, OwnCoupon, OwnNote, QueueGroup, Report, ServerLead, Service, Tab, Targets, OpenFacets, OpenPage,
@@ -1388,9 +1390,95 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
 
   /* ---------- Assigned tab: a work queue ---------- */
+  const STILL_SAVING = 'Still saving the last stage change. Try again in a moment.';
+  /* Long enough for a very slow connection; without a limit a request that is never answered would stay "saving" for good. */
+  const SAVE_TIMEOUT_MS = 60_000;
+  const stageSaver = createStageSaver();
+  const SAVING_NOTE = '<span class="saving sm" role="status">Saving…</span>';
+
+  /* Shows the new stage straight away and saves it behind. `animate` draws the move on the phone stage line and says how long it takes. */
+  function changeStage(l: Lead, w: Claim, ns: string, animate: (() => number) | null): void {
+    const service = state.service;
+    /* a follow-up date belongs to the Follow Up stage; staying in it keeps the date */
+    const patch: ClaimPatch = { status: ns };
+    let shownUntil = 0;
+    const redraw = (): void => {
+      renderAssigned();
+      chrome();
+    };
+    const started = stageSaver.save<Claim>(w.id, {
+      show: () => {
+        const duration = animate ? animate() : 0;
+        shownUntil = Date.now() + duration;
+        l.work[service] = withStage(w, ns, w.next, Date.now());
+        state.logStage = ns;
+        state.stgOpen = {};
+        if (animate) markPhoneSaving();
+        else redraw();
+      },
+      send: () => api<Claim>('PATCH', '/api/sales/claims/' + w.id, patch, SAVE_TIMEOUT_MS),
+      keep: (dto) => {
+        l.work[service] = dto;
+        /* let the stage line finish moving before the detail is drawn again */
+        setTimeout(redraw, Math.max(0, shownUntil - Date.now()));
+      },
+      undo: (error) => {
+        const current = l.work[service];
+        if (current) l.work[service] = restoreStage(current, w);
+        state.logStage = w.status;
+        redraw();
+        toast(statusOf(error) === undefined
+          ? 'Could not confirm the change to ' + SL(ns) + '. Check your connection and choose the stage again.'
+          : messageOf(error, 'The stage was not saved. Please try again.'));
+      },
+    });
+    if (!started) {
+      toast(STILL_SAVING);
+      redraw();
+    }
+  }
+  /* The phone stage line is animated in place, so the saving mark is added to it instead of drawing it again. */
+  function markPhoneSaving(): void {
+    document.querySelector('.mstage .k')?.insertAdjacentHTML('beforeend', SAVING_NOTE);
+    document.querySelectorAll<HTMLButtonElement>('.mstage button').forEach((b) => {
+      b.disabled = true;
+    });
+  }
+
+  /* Claims with a note on its way: a second tap while the first is still being sent would write the note twice. */
+  const noteSaving = new Set<string>();
+  function addNote(l: Lead, w: Claim, text: string, button: HTMLElement): void {
+    if (noteSaving.has(w.id)) {
+      toast('Still saving your note.');
+      return;
+    }
+    const service = state.service;
+    noteSaving.add(w.id);
+    button.textContent = 'Saving…';
+    button.setAttribute('aria-busy', 'true');
+    api<Claim>('POST', '/api/sales/claims/' + w.id + '/notes', { text, stage: state.logStage || w.status }, SAVE_TIMEOUT_MS).then((dto) => {
+      noteSaving.delete(w.id);
+      const current = l.work[service];
+      /* a stage change still being saved is not in this answer yet, so only the notes are taken from it */
+      l.work[service] = current && stageSaver.isSaving(w.id) ? { ...current, comments: dto.comments } : dto;
+      const box = maybeEl('note', HTMLTextAreaElement);
+      if (box && box.value.trim() === text) box.value = '';
+      renderAssigned();
+    }).catch((e: unknown) => {
+      noteSaving.delete(w.id);
+      renderAssigned();
+      toast(statusOf(e) === undefined ? 'Could not confirm your note was saved. It is still in the box; try again.' : messageOf(e, 'Your note was not saved. Please try again.'));
+    });
+  }
+
   function saveClaim(l: Lead | undefined, patch: ClaimPatch, done?: () => void): void {
     const w = l && l.work[state.service];
     if (!l || !w) return;
+    if (stageSaver.isSaving(w.id)) {
+      toast(STILL_SAVING);
+      renderAssigned();
+      return;
+    }
     api<Claim>('PATCH', '/api/sales/claims/' + w.id, patch).then((dto) => {
       l.work[state.service] = dto;
       renderAssigned();
@@ -1537,8 +1625,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return at;
   }
   function stageBlock(w: Claim, s: string): string {
-    const open = has(state.stgOpen, s) ? state.stgOpen[s] : s === w.status;
     const items = w.comments.filter((c) => c.stage === s && c.by !== 'sys');
+    /* a stage with notes starts open, so what was written can be read without hunting for it */
+    const open = has(state.stgOpen, s) ? state.stgOpen[s] : s === w.status || items.length > 0;
     const notes = items.filter((c) => c.by !== 'sys').length;
     let h = '<section class="sb' + (s === w.status ? ' cur' : '') + '"><button type="button" class="sb-h" data-stgtoggle="' + s + '" aria-expanded="' + open + '"><span class="st ' + sclass(s) + '">' + esc(SL(s)) + '</span>' +
       '<span class="sb-n">' + (notes ? notes + (notes === 1 ? ' note' : ' notes') : 'No notes') + (reachedAt(w, s) ? ' · ' + esc(fmtAt(reachedAt(w, s))) : '') + '</span>' + CHEV + '</button>';
@@ -1562,7 +1651,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
 
   function stagesHtml(w: Claim): string {
-    return '<h3>Activity by stage</h3>' + stageBlocks(w).map((s) => stageBlock(w, s)).join('');
+    return '<h3>Activity by stage</h3>' + stagesToShow(stageBlocks(w), w.comments).map((s) => stageBlock(w, s)).join('');
   }
 
   const MQ_PHONE = media('(max-width:820px)');
@@ -1610,7 +1699,6 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   } catch {
     /* an old browser without change events on media queries just keeps the theme chosen at load */
   }
-  let movingStage = false;
   /* classes for the six steps of the stage line: d = done, c = current */
   function stepClsFor(status: string, w: Claim): string[] {
     const idx = STAGES.indexOf(status);
@@ -1643,7 +1731,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const cur = document.querySelector('.mst-cur');
     if (cur) {
       cur.className = 'st mst-cur ' + sclass(ns);
-      cur.textContent = ns;
+      cur.textContent = SL(ns);
     }
     const cnt = document.querySelector('.mstage .mst-row .sm');
     if (cnt) cnt.textContent = (idx + 1) + ' of ' + STAGES.length;
@@ -1651,8 +1739,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (pop) pop.remove();
     const ta = maybeEl('note', HTMLTextAreaElement);
     if (ta) {
-      ta.placeholder = 'Add a note for ' + ns + ' (optional)';
-      ta.setAttribute('aria-label', 'Note for ' + ns);
+      ta.placeholder = 'Add a note for ' + SL(ns) + ' (optional)';
+      ta.setAttribute('aria-label', 'Note for ' + SL(ns));
     }
     const btn = document.querySelector<HTMLElement>('.mnext');
     const nxt = (ns !== 'Won' && idx < STAGES.length - 1) ? STAGES[idx + 1] : '';
@@ -1675,11 +1763,12 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const won = w.status === 'Won';
     const steps = stepsHtml(stepClsFor(w.status, w));
     const next = (!won && !lost && idx < STAGES.length - 1) ? STAGES[idx + 1] : '';
-    const chg = '<div class="combo mst-chg"><button type="button" class="chg" data-stagebtn aria-haspopup="listbox" aria-expanded="' + (state.open === 'stage') + '">Change' + CHEV + '</button>' +
+    const busy = stageSaver.isSaving(w.id) ? ' disabled' : '';
+    const chg = '<div class="combo mst-chg"><button type="button" class="chg" data-stagebtn aria-haspopup="listbox" aria-expanded="' + (state.open === 'stage') + '"' + busy + '>Change' + CHEV + '</button>' +
       (state.open === 'stage' ? '<div class="pop pop-r"><div class="opts" role="listbox">' + stageOpts + '</div></div>' : '') + '</div>';
-    return '<div class="mstage"><div class="k">Stage</div><div class="stp" aria-hidden="true">' + steps + '</div>' +
+    return '<div class="mstage"><div class="k">Stage' + (stageSaver.isSaving(w.id) ? SAVING_NOTE : '') + '</div><div class="stp" aria-hidden="true">' + steps + '</div>' +
       '<div class="mst-row"><span class="st mst-cur ' + sclass(w.status) + '">' + esc(SL(w.status)) + '</span><span class="sm">' + (lost ? 'Ended' : (idx + 1) + ' of ' + STAGES.length) + '</span>' + chg + '</div>' +
-      (next ? '<button type="button" class="btn assign mnext" data-stageopt="' + next + '">Move to ' + SL(next) + ' →</button>' : '') + '</div>';
+      (next ? '<button type="button" class="btn assign mnext" data-stageopt="' + next + '"' + busy + '>Move to ' + SL(next) + ' →</button>' : '') + '</div>';
   }
   /* One entry per stage move, newest first. Notes hang off the stage move they were written in. */
   function activityItems(w: Claim): ActivityItem[] {
@@ -1729,7 +1818,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const w = l && W(l);
     if (!w) return;
     const ul = document.querySelector('.detail .d-sec .tl2');
-    if (ul) ul.outerHTML = activityList(activityItems(w).slice(0, 5));
+    if (ul) ul.outerHTML = activityList(recentActivity(activityItems(w), 5));
     const pu = document.querySelector('#layer .flow-body .tl2');
     if (pu) pu.outerHTML = activityList(activityItems(w).reverse());
     const stages = document.querySelector('.detail section.sb')?.parentElement;
@@ -1824,7 +1913,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const items = activityItems(w);
     const box = '<div class="logbox pn"><textarea id="note" aria-label="Note for ' + esc(SL(w.status)) + '" placeholder="Add a note for ' + esc(SL(w.status)) + ' (optional)"></textarea><div class="compose-act end"><button class="btn assign" id="post">Add note</button></div></div>';
     return '<div class="d-sec">' + box + '<div class="act-row"><h3 class="act-h">Activity</h3><button type="button" class="act-all" data-flow>Show all</button></div>' +
-      activityList(items.slice(0, 5)) + '</div>';
+      activityList(recentActivity(items, 5)) + '</div>';
   }
   /* Every stage move and note from the start to now. */
   function openFlow(id: string | null): void {
@@ -1859,7 +1948,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const acts = '<div class="acts">' + actBtn(digits ? 'tel:+' + digits : '', 'call', 'Call') + actBtn(waLink(l), 'whatsapp', 'WhatsApp', true) + (mailHref ? actBtn(mailHref, 'mail', 'Email') : '') + '</div>';
     const prog = '<div class="prog' + (won ? ' won' : '') + (lost ? ' lost' : '') + '" aria-hidden="true">' + STAGES.map((_s, i) => '<i' + ((won || lost || i <= idx) ? ' class="f"' : '') + '></i>').join('') + '</div>';
     const stageOpts = ALLSTAGES.map((s) => optHtml('data-stageopt', s, SL(s), '', s === w.status, false, '<span class="sd ' + sclass(s) + '"></span>')).join('');
-    const stageBox = '<div class="combo"><button type="button" class="field combo-btn" data-stagebtn aria-haspopup="listbox" aria-expanded="' + (state.open === 'stage') + '"><span><span class="sd ' + sclass(w.status) + '"></span>' + esc(SL(w.status)) + '</span>' + CHEV + '</button>' +
+    const stageBox = '<div class="combo"><button type="button" class="field combo-btn" data-stagebtn aria-haspopup="listbox" aria-expanded="' + (state.open === 'stage') + '"' + (stageSaver.isSaving(w.id) ? ' disabled' : '') + '><span><span class="sd ' + sclass(w.status) + '"></span>' + esc(SL(w.status)) + '</span>' + CHEV + '</button>' +
       (state.open === 'stage' ? '<div class="pop"><div class="opts" role="listbox">' + stageOpts + '</div></div>' : '') + '</div>';
     const fuBox =
       '<div class="fuw"><div class="combo"><button type="button" class="field combo-btn fu-btn" data-fubtn aria-haspopup="dialog" aria-expanded="' + (state.open === 'fu') + '"><span class="' + (w.next ? '' : 'ph') + '">' + (w.next ? esc(fuFull(w.next)) : 'Pick a date') + '</span>' + ico('cal') + '</button>' + (state.open === 'fu' ? '<div class="pop cal">' + calHtml(w.next) + '</div>' : '') + '</div><div class="fq"><button type="button" data-fu="1">Tomorrow</button><button type="button" data-fu="3">In 3 days</button><button type="button" data-fu="7">Next week</button>' + (w.next ? '<button type="button" data-fu="clear">Clear</button>' : '') + '</div></div>';
@@ -1896,7 +1985,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       acts + vBanner +
       (isPhone()
         ? phoneStage(w, stageOpts) + (fuCol ? '<div class="sf">' + fuCol + '</div>' : '') + phoneActivity(w) + '</div>'
-        : '<div class="sf"><div><div class="k">Stage</div>' + stageBox + prog + '</div>' + fuCol + '</div>' +
+        : '<div class="sf"><div><div class="k">Stage' + (stageSaver.isSaving(w.id) ? SAVING_NOTE : '') + '</div>' + stageBox + prog + '</div>' + fuCol + '</div>' +
           '<div class="d-sec">' + stagesHtml(w) + '</div></div>');
   }
 
@@ -2680,44 +2769,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         renderAssigned();
         return;
       }
-      if (isPhone() && document.querySelector('.stp') && !isOff(ns) && !isOff(w.status)) {
-        if (movingStage) return;
-        movingStage = true;
-        const prev = w.status;
-        liveStage(w, ns);
-        api<Claim>('PATCH', '/api/sales/claims/' + w.id, { status: ns }).then((dto) => {
-          l.work[state.service] = dto;
-          state.logStage = ns;
-          state.stgOpen = {};
-          movingStage = false;
-          if (ns === 'Won') {
-            setTimeout(() => {
-              renderAssigned();
-              chrome();
-            }, Math.max(1, STAGES.indexOf(ns) - STAGES.indexOf(prev)) * 300 + 700);
-            return;
+      const moveLine = isPhone() && document.querySelector('.stp') && !isOff(ns) && !isOff(w.status);
+      changeStage(l, w, ns, moveLine
+        ? () => {
+            liveStage(w, ns);
+            return Math.max(1, STAGES.indexOf(ns) - STAGES.indexOf(w.status)) * 300 + 700;
           }
-          if (ns === 'Follow Up' || prev === 'Follow Up') {
-            /* the follow-up date box comes and goes with this stage, so draw the detail again */
-            renderAssigned();
-            chrome();
-            return;
-          }
-          const ul = document.querySelector('.detail .d-sec .tl2');
-          if (ul) ul.outerHTML = activityList(activityItems(dto).slice(0, 5));
-          chrome();
-        }).catch((err: unknown) => {
-          movingStage = false;
-          failToast(err);
-          renderAssigned();
-        });
-        return;
-      }
-      saveClaim(l, { status: ns }, () => {
-        state.logStage = ns;
-        state.stgOpen = {};
-        chrome();
-      });
+        : null);
       return;
     }
     const fb = closestOf(e, '[data-fubtn]');
@@ -2763,7 +2821,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       const ls = byId(state.selected);
       const ws = ls && W(ls);
       const sn = ds(tg, 'stgtoggle');
-      const cur = has(state.stgOpen, sn) ? state.stgOpen[sn] : !!(ws && sn === ws.status);
+      const cur = has(state.stgOpen, sn) ? state.stgOpen[sn] : !!(ws && (sn === ws.status || ws.comments.some((c) => c.stage === sn && c.by !== 'sys')));
       state.stgOpen[sn] = !cur;
       renderAssigned();
       return;
@@ -2789,11 +2847,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       const cur = byId(state.selected);
       const cw = cur && W(cur);
       if (!cur || !cw || cw.owner !== state.user) return;
-      api<Claim>('POST', '/api/sales/claims/' + cw.id + '/notes', { text: txt, stage: state.logStage || cw.status }).then((dto) => {
-        cur.work[state.service] = dto;
-        ta.value = '';
-        renderAssigned();
-      }).catch(failToast);
+      addNote(cur, cw, txt, e.target);
       return;
     }
   });

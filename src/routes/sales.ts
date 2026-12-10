@@ -31,6 +31,8 @@ interface WorkspaceRow {
 const claimBody = z.object({ leadId: z.string().min(1).max(64), workspaceId: z.string().min(1).max(80) });
 /** The most leads a salesperson can take in one go, so the open pool is not swept up by one tap. */
 const MAX_BULK_CLAIM = 50;
+/** The same words sent again for the same stage within this time are a retry of one note, not a second note. */
+const REPEAT_NOTE_MS = 10 * 60_000;
 const bulkClaimBody = z.object({ workspaceId: z.string().min(1).max(80), leadIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_BULK_CLAIM) });
 /** A comma-separated list of contact details; anything unknown is ignored. */
 const details = z
@@ -281,16 +283,23 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = salesUser(request);
     const body = noteBody.parse(request.body);
     const claim = await ownedClaim(db, request.params.id, user.id);
-    const now = Date.now();
-    await run(db, 'INSERT INTO notes (claim_id, author_id, system, stage, text, at) VALUES (?, ?, 0, ?, ?, ?)', [
-      claim.id,
-      user.id,
-      body.stage,
-      body.text,
-      now,
-    ]);
-    await run(db, 'UPDATE claims SET last_activity_at = ? WHERE id = ?', [now, claim.id]);
-    reply.status(201);
+    const added = await tx(db, async (db) => {
+      const now = Date.now();
+      // Copies of one note can arrive together; holding the claim makes the second wait and then see the first.
+      await run(db, 'SELECT id FROM claims WHERE id = ? FOR UPDATE', [claim.id]);
+      const repeat = await one(db, 'SELECT 1 AS x FROM notes WHERE claim_id = ? AND author_id = ? AND system = 0 AND stage = ? AND text = ? AND at > ? LIMIT 1', [
+        claim.id,
+        user.id,
+        body.stage,
+        body.text,
+        now - REPEAT_NOTE_MS,
+      ]);
+      if (repeat) return false;
+      await run(db, 'INSERT INTO notes (claim_id, author_id, system, stage, text, at) VALUES (?, ?, 0, ?, ?, ?)', [claim.id, user.id, body.stage, body.text, now]);
+      await run(db, 'UPDATE claims SET last_activity_at = ? WHERE id = ?', [now, claim.id]);
+      return true;
+    });
+    reply.status(added ? 201 : 200);
     return await claimDto(db, claim.id);
   });
 
