@@ -274,3 +274,6 @@
   .bottom button[aria-current="page"] .tab-av{background:var(--accent);box-shadow:0 0 0 1.5px var(--accent),0 0 0 3.5px rgba(59,91,219,.22)}
   :root[data-theme="dark"] .bottom .tab-av{background:#2a3446}
 }
+.pl-modal .modal-f{align-items:center;gap:16px;flex-wrap:wrap}
+#pl-pager{flex:1;min-width:0}
+#pl-pager .pager{margin:0}

@@ -3,6 +3,8 @@ import type { Category, LeadsPage, ManagerBootstrap, ManagerView, PersonLead, Pe
 import { takeEmbedded } from './shared/boot.js';
 import { el } from './shared/dom.js';
 import { initPwa } from './shared/pwa.js';
+import { pageOf } from './manager/paging.js';
+import type { Page } from './manager/paging.js';
 
 initPwa();
 
@@ -43,6 +45,8 @@ interface State {
   personLeads: PersonLead[] | null;
   /** The stage the leads popup is narrowed to ('all' shows every lead). */
   leadStage: string;
+  /** Page of the person popup, from 1. */
+  leadPage: number;
   /** Which lead cards have their notes open. */
   openLead: Record<string, boolean>;
   /** True right after a switch to the leads view, so its first load drops in like the other sections. */
@@ -68,6 +72,7 @@ const S: State = {
   leadsUser: null,
   personLeads: null,
   leadStage: 'all',
+  leadPage: 1,
   openLead: {},
   leadsFresh: false,
 };
@@ -294,7 +299,57 @@ function loadPeopleFor(): void {
     .catch(fail);
 }
 
-function plCards(shown: PersonLead[]): string {
+const POPUP_PAGE = 25;
+
+/** Numbered pages: the first, the last, and a few around the current one. */
+function pageNumbers(current: number, pages: number, attr: string): string {
+  const shown = new Set<number>([1, pages, current - 1, current, current + 1]);
+  const nums: string[] = [];
+  let prev = 0;
+  for (const p of [...shown].filter((x) => x >= 1 && x <= pages).sort((a, b) => a - b)) {
+    if (p - prev > 1) nums.push('<span class="gap">…</span>');
+    nums.push('<button type="button" class="btn sm pg" ' + attr + '="' + p + '"' + (p === current ? ' aria-current="page"' : '') + '>' + p + '</button>');
+    prev = p;
+  }
+  return nums.join('');
+}
+
+/** The leads of the chosen stage that are on the current popup page. */
+function plPage(): Page<PersonLead> {
+  const all = S.personLeads ?? [];
+  const inStage = all.filter((l) => l.status === S.leadStage);
+  return pageOf(inStage.length ? inStage : all, S.leadPage, POPUP_PAGE);
+}
+
+function plPager(view: Page<PersonLead>, total: number): string {
+  if (view.pages <= 1) return '';
+  return (
+    '<div class="pager"><span class="pg-info">' + view.from + '–' + view.to + ' of ' + total.toLocaleString('en-IN') + ' leads</span><span class="pg-btns">' +
+    '<button type="button" class="btn sm" data-pl-page="' + (view.page - 1) + '"' + (view.page <= 1 ? ' disabled' : '') + ' aria-label="Previous page">‹</button>' +
+    pageNumbers(view.page, view.pages, 'data-pl-page') +
+    '<button type="button" class="btn sm" data-pl-page="' + (view.page + 1) + '"' + (view.page >= view.pages ? ' disabled' : '') + ' aria-label="Next page">›</button></span></div>'
+  );
+}
+
+/** Redraws only the list and the pager, so the popup keeps its size and the chips don't flicker. */
+function redrawPersonLeads(): void {
+  const list = document.getElementById('pl-list');
+  const pager = document.getElementById('pl-pager');
+  if (!list || !pager) return;
+  const view = plPage();
+  const total = S.leadStage === 'all' ? (S.personLeads ?? []).length : (S.personLeads ?? []).filter((l) => l.status === S.leadStage).length;
+  list.innerHTML = plCards(view.items, view.from);
+  pager.innerHTML = plPager(view, total);
+  const body = document.querySelector('.pl-body');
+  if (body) body.scrollTop = 0;
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    list.querySelectorAll<HTMLElement>('.pl-card').forEach((card, i) => {
+      card.style.animation = 'v-fall .75s cubic-bezier(.22,.8,.3,1) ' + Math.min(i, 12) * 60 + 'ms backwards';
+    });
+  }
+}
+
+function plCards(shown: PersonLead[], from: number): string {
   return (
     shown
         .map((l, i) => {
@@ -302,7 +357,7 @@ function plCards(shown: PersonLead[]): string {
           const path = l.history.length ? l.history.map((h) => esc(stageName(h.status)) + ' <small class="muted">' + shortDay(h.at) + '</small>').join(' → ') : 'New';
           const sub = [l.company, l.jobTitle].filter((x) => x).map(esc).join(' · ');
           return (
-            '<div class="pl-card"><div class="pl-top"><span class="pl-n">' + (i + 1) + '</span><div class="pl-who"><b>' + esc(l.leadName) + '</b>' +
+            '<div class="pl-card"><div class="pl-top"><span class="pl-n">' + (from + i) + '</span><div class="pl-who"><b>' + esc(l.leadName) + '</b>' +
             (sub ? '<div class="lead-sub">' + sub + '</div>' : '') + '</div>' + stageDot(l.status) + '</div>' +
             '<div class="pl-meta">' +
             (l.nextFollowUp ? '<span><i>Next follow-up</i> ' + esc(fmtDay(l.nextFollowUp)) + '</span>' : '') +
@@ -324,6 +379,7 @@ function vPersonModal(): string {
   const items = S.personLeads;
   let body: string;
   let filter = '';
+  let pager = '';
   if (!items) {
     body = '<div class="empty">Loading leads...</div>';
   } else if (items.length === 0) {
@@ -341,7 +397,9 @@ function vPersonModal(): string {
       chip('all', 'All', items.length) +
       [...counts.entries()].map(([s, n]) => chip(s, stageName(s), n)).join('') +
       '</div>';
-    body = '<div class="pl-list" id="pl-list">' + plCards(shown) + '</div>';
+    const view = plPage();
+    body = '<div class="pl-list" id="pl-list">' + plCards(view.items, view.from) + '</div>';
+    pager = plPager(view, shown.length);
   }
   return (
     '<div class="backdrop" data-close-pl></div>' +
@@ -349,7 +407,7 @@ function vPersonModal(): string {
     '<div class="modal-h"><div><h2 id="pl-title">Leads · ' + esc(u.name) + '</h2>' + filter + '</div>' +
     '<button type="button" class="modal-close-btn" data-close-pl aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4L4 12"/></svg></button></div>' +
     '<div class="modal-b pl-body">' + body + '</div>' +
-    '<div class="modal-f"><button type="button" class="btn dark" data-close-pl>Done</button></div>' +
+    '<div class="modal-f"><div id="pl-pager">' + pager + '</div><button type="button" class="btn dark" data-close-pl>Done</button></div>' +
     '</div>'
   );
 }
@@ -497,20 +555,11 @@ function vLeads(): string {
   /* Nothing to page through, so no pager and no note. */
   if (res.total === 0) return h;
   const pages = Math.max(1, Math.ceil(res.total / res.pageSize));
-  /* Numbered pages: the first, the last, and a few around the current one. */
-  const shown = new Set<number>([1, pages, res.page - 1, res.page, res.page + 1]);
-  const nums: string[] = [];
-  let prev = 0;
-  for (const p of [...shown].filter((x) => x >= 1 && x <= pages).sort((a, b) => a - b)) {
-    if (p - prev > 1) nums.push('<span class="gap">…</span>');
-    nums.push('<button type="button" class="btn sm pg" data-lgoto="' + p + '"' + (p === res.page ? ' aria-current="page"' : '') + '>' + p + '</button>');
-    prev = p;
-  }
   const from = res.total === 0 ? 0 : (res.page - 1) * res.pageSize + 1;
   const to = Math.min(res.total, res.page * res.pageSize);
   h +=
     '<div class="pager"><span class="pg-info">' + from + '–' + to + ' of ' + res.total.toLocaleString('en-IN') + ' leads</span><span class="pg-btns"><button type="button" class="btn sm" data-lpage="-1"' + (res.page <= 1 ? ' disabled' : '') + ' aria-label="Previous page">‹</button>' +
-    nums.join('') + '<button type="button" class="btn sm" data-lpage="1"' + (res.page >= pages ? ' disabled' : '') + ' aria-label="Next page">›</button></span></div>';
+    pageNumbers(res.page, pages, 'data-lgoto') + '<button type="button" class="btn sm" data-lpage="1"' + (res.page >= pages ? ' disabled' : '') + ' aria-label="Next page">›</button></span></div>';
   return h + '<p class="hint">A dash means the category does not offer that service. This page is view only.</p>';
 }
 
@@ -586,6 +635,7 @@ function openPersonLeads(id: string, name: string): void {
   S.leadsUser = { id, name };
   S.personLeads = null;
   S.leadStage = 'all';
+  S.leadPage = 1;
   S.openLead = {};
   render();
   api<PersonLeads>('GET', '/api/manager/people/' + encodeURIComponent(id) + '/leads?' + periodParams())
@@ -809,19 +859,14 @@ document.addEventListener('click', (e) => {
   }
   if ((c = hit('[data-pl-stage]'))) {
     S.leadStage = c.dataset['plStage'] || 'all';
-    const all = S.personLeads ?? [];
-    const list = document.getElementById('pl-list');
-    if (!list) return;
-    // Only the list changes, so the popup keeps its size and the chips don't flicker; the cards drop in one after another.
+    S.leadPage = 1;
     document.querySelectorAll<HTMLElement>('[data-pl-stage]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset['plStage'] === S.leadStage)));
-    list.innerHTML = plCards(S.leadStage === 'all' ? all : all.filter((l) => l.status === S.leadStage));
-    const body = document.querySelector('.pl-body');
-    if (body) body.scrollTop = 0;
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      list.querySelectorAll<HTMLElement>('.pl-card').forEach((card, i) => {
-        card.style.animation = 'v-fall .75s cubic-bezier(.22,.8,.3,1) ' + Math.min(i, 12) * 60 + 'ms backwards';
-      });
-    }
+    redrawPersonLeads();
+    return;
+  }
+  if ((c = hit('[data-pl-page]'))) {
+    S.leadPage = Number(c.dataset['plPage']) || 1;
+    redrawPersonLeads();
     return;
   }
   if ((c = hit('[data-pl-toggle]'))) {
