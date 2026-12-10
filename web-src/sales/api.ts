@@ -34,9 +34,11 @@ function asErrorBody(data: unknown): ErrorBody | null {
  * Calls the API and returns the parsed JSON body (null for an empty one).
  * A 401 sends the person to the sign-in page. The caller names the response type it expects;
  * the server is the source of that shape (see src/routes/sales.ts).
+ * With `timeoutMs`, a request still unanswered after that long is given up on and rejects.
  */
-export async function api<T>(method: HttpMethod, url: string, body?: unknown): Promise<T> {
+export async function api<T>(method: HttpMethod, url: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const init: RequestInit = { method, headers: {}, credentials: 'same-origin' };
+  if (timeoutMs !== undefined) init.signal = AbortSignal.timeout(timeoutMs);
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
