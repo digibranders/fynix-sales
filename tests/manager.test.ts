@@ -96,6 +96,13 @@ describe('manager', () => {
     assert.equal((await call(await login('priya@fynix.test'), 'GET', '/api/manager/bootstrap')).status, 403);
   });
 
+  it('opens on today unless another period is asked for', async () => {
+    const nisha = await login('nisha@fynix.test');
+    const period = async (query: string): Promise<unknown> => ((await call(nisha, 'GET', `/api/manager/bootstrap${query}`)).body as { period: string }).period;
+    assert.equal(await period(''), 'today');
+    assert.equal(await period('?period=month'), 'month');
+  });
+
   it('sees both categories when none was chosen, with salespeople but never email addresses or admins', async () => {
     const res = await call(await login('nisha@fynix.test'), 'GET', '/api/manager/bootstrap');
     assert.equal(res.status, 200);
