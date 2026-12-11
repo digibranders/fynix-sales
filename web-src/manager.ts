@@ -64,7 +64,7 @@ const S: State = {
   verifications: null,
   loadingVerifications: false,
   editingClaimId: null,
-  period: 'month',
+  period: 'today',
   date: '',
   dpOpen: false,
   dpY: new Date().getFullYear(),
@@ -1008,6 +1008,8 @@ const embedded = takeEmbedded<ManagerBootstrap>();
 (embedded ? Promise.resolve(embedded) : api<ManagerBootstrap>('GET', '/api/manager/bootstrap'))
   .then((d) => {
     D = d;
+    /* Reach is shown first to a manager who sees both; one who sees a single category has no choice to make. */
+    if (scope().length > 1 && scope().includes('reach')) S.cat = 'reach';
     render(false, true);
   })
   .catch((e: unknown) => {

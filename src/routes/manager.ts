@@ -45,6 +45,9 @@ const periodQuery = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
+/** The page opens on today's numbers, so that is what its first data covers. */
+const openingQuery = periodQuery.extend({ period: periodQuery.shape.period.unwrap().default('today') });
+
 /** The window a period covers: today, this week or month so far, an earlier whole week or month, or one chosen day. */
 function periodRange(period: 'today' | 'week' | 'month' | 'date', date: string | undefined, now = new Date()): { since: number; until: number } {
   /** The chosen day as a local date; a week or month with no day means the current one, which runs up to now. */
@@ -99,7 +102,7 @@ export function registerManagerRoutes(app: FastifyInstance, ctx: AppContext): vo
 
   app.get('/api/manager/bootstrap', async (request) => {
     const { user, scope } = manager(request);
-    const { period, date } = periodQuery.parse(request.query);
+    const { period, date } = openingQuery.parse(request.query);
     const range = periodRange(period, date);
     const workspaces = (await all<WorkspaceRow>(db, 'SELECT id, category, key, name, icon, color FROM workspaces ORDER BY category, position, name')).filter((w) =>
       scope.includes(w.category),
