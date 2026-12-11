@@ -1048,3 +1048,11 @@ tr.lead-row.picked{background:var(--hover)}
 /* the rows on screen while the next page is on its way */
 .tablewrap.loading{opacity:.55;pointer-events:none;transition:opacity .15s ease .1s}
 .empty .btn{margin-top:10px}
+
+/* one tap to a stage on Assigned, instead of scrolling a long list */
+.stabs{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.stabs::-webkit-scrollbar{display:none}
+.stab{flex:none;border:1px solid var(--line2);background:var(--bg);color:var(--fg);border-radius:999px;padding:6px 13px;font-size:13px;font-weight:500;cursor:pointer;min-height:34px}
+.stab small{margin-left:6px;opacity:.65;font-size:12px}
+.stab[aria-pressed="true"]{background:var(--ink);color:var(--ink-fg);border-color:var(--ink)}
+@media (max-width:820px){.stabs{padding-top:10px}.stabs-d{display:none}}
