@@ -14,6 +14,7 @@ import { canPop, unreadMessages } from './sales/popup.js';
 import type { Busy } from './sales/popup.js';
 import { createStageSaver, restoreStage, withStage } from './sales/stagesave.js';
 import { recentActivity, stagesToShow } from './sales/notesview.js';
+import { inTab, newestFirst, stageTabs } from './sales/stagetabs.js';
 import type {
   ActivityItem, AppState, Bootstrap, Claim, ClaimComment, DdId, DdItem, FilterDrawerState, FoundNote, GbcCategory,
   GbcData, KpiPeriod, Lead, Me, Message, Notice, NoticeItem, OwnCoupon, OwnNote, QueueGroup, Report, ServerLead, Service, Tab, Targets, OpenFacets, OpenPage,
@@ -1489,6 +1490,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   function groupOf(l: Lead): string {
     const w = claim(l);
+    if (w.status === 'New') return 'new'; /* not worked yet: listed first */
     if (w.status === 'Won') return 'closed'; /* the Paid section */
     if (isEnded(w.status)) return 'lost'; /* Lost and invalid leads */
     if (w.status !== 'Follow Up' || !w.next) return 'none';
@@ -1502,6 +1504,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       items.sort((a, b) => {
         const x = claim(a);
         const y = claim(b);
+        if (g[0] === 'new') return newestFirst({ name: a.name, history: x.history }, { name: b.name, history: y.history });
         if (g[0] === 'od' || g[0] === 'later' || g[0] === 'today') return x.next < y.next ? -1 : (x.next > y.next ? 1 : a.name.localeCompare(b.name));
         if (g[0] === 'closed' || g[0] === 'lost') return y.last - x.last;
         return a.name.localeCompare(b.name);
@@ -1513,7 +1516,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   function qfMatch(key: string): boolean {
     if (!state.qf) return true;
-    return state.qf === 'later' ? (key === 'later' || key === 'none') : state.qf === key;
+    return state.qf === 'later' ? (key === 'later' || key === 'none' || key === 'new') : state.qf === key;
   }
 
   function waLink(l: Lead): string {
@@ -1528,19 +1531,25 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const draftEl = maybeEl('note', HTMLTextAreaElement);
     const draft = draftEl ? draftEl.value : '';
     const owned = mine();
-    const counts: Record<string, number> = {};
-    ALLSTAGES.forEach((s) => {
-      counts[s] = 0;
-    });
-    owned.forEach((l) => {
-      counts[claim(l).status]++;
-    });
-    const list = owned.filter((l) => matchQ(l) && (!state.stageFilter || claim(l).status === state.stageFilter));
+    const found = owned.filter((l) => matchQ(l));
+    const tabs = stageTabs(found.map((l) => claim(l).status), ALLSTAGES);
+    const tab = state.stageFilter;
+    /* on a phone a lead is only "open" while its detail is on screen */
+    const openId = state.showDetail || !isPhone() ? state.selected : null;
+    const list = found.filter((l) => inTab({ id: l.id, status: claim(l).status }, tab, openId));
+    /* Paid and Lost fold away in the full list, but not when their own tab was tapped */
+    const closedOpen = state.closedOpen || tab === 'Won';
+    const lostOpen = state.lostOpen || isOff(tab);
 
 
     let h = '<div class="head' + (state.showDetail ? ' head-d' : '') + '">' + (state.showDetail ? '<button type="button" class="head-back" data-back aria-label="Back to the Assigned list"><svg viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1L1 7l6 6"/></svg></button>' : '') + '<h1>Assigned</h1><span class="sub">' + esc(svcName()) + '</span></div>';
+    const tabBtn = (stage: string, label: string, count: number): string =>
+      '<button type="button" class="stab" data-stab="' + esc(stage) + '" aria-pressed="' + (tab === stage) + '">' + esc(label) + '<small>' + count + '</small></button>';
+    if (owned.length) {
+      h += '<div class="stabs' + (state.showDetail ? ' stabs-d' : '') + '" role="group" aria-label="Show one stage">' + tabBtn('', 'All', found.length) + tabs.map((t) => tabBtn(t.stage, SL(t.stage), t.count)).join('') + '</div>';
+    }
     if (!list.length) {
-      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + (owned.length ? 'No leads match' : 'Nothing assigned yet') + '</b>' + (owned.length ? 'Clear the search or the stage filter.' : 'Open Leads and assign a lead to yourself.') + '</div></div>';
+      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + (owned.length ? 'No leads match' : 'Nothing assigned yet') + '</b>' + (owned.length ? 'Clear the search or tap All.' : 'Open Leads and assign a lead to yourself.') + '</div></div>';
       return;
     }
     const all = queue(list);
@@ -1562,7 +1571,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       if (closed || lost) n = 0; /* Paid and Lost leads are each numbered from 1 on their own */
       const verifiedInGroup = closed ? g.items.filter((x) => claim(x).verified === 1).length : 0;
       const paidInGroup = closed ? g.items.filter((x) => claim(x).verified !== 2).length : 0;
-      const head = lost ? '<button type="button" class="qsec lost-t" data-losttoggle aria-expanded="' + state.lostOpen + '">Lost · ' + g.items.length + CHEV + '</button>' : closed ? '<button type="button" class="qsec closed-t" data-closedtoggle aria-expanded="' + state.closedOpen + '">Paid · ' + paidInGroup + (paidInGroup > 0 ? ' (' + verifiedInGroup + ' verified)' : '') + CHEV + '</button>' : '<div class="qsec' + (g.key === 'od' ? ' od' : '') + '">' + g.title + ' · ' + g.items.length + '</div>';
+      const head = lost ? '<button type="button" class="qsec lost-t" data-losttoggle aria-expanded="' + lostOpen + '">Lost · ' + g.items.length + CHEV + '</button>' : closed ? '<button type="button" class="qsec closed-t" data-closedtoggle aria-expanded="' + closedOpen + '">Paid · ' + paidInGroup + (paidInGroup > 0 ? ' (' + verifiedInGroup + ' verified)' : '') + CHEV + '</button>' : '<div class="qsec' + (g.key === 'od' ? ' od' : '') + '">' + g.title + ' · ' + g.items.length + '</div>';
       return head + g.items.map((l) => {
         const w = claim(l);
         n++;
@@ -1584,7 +1593,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
           '<span class="name">' + esc(toTitleCase(l.name)) + vBadge + '</span><span class="m-sub">' + subTxt + '</span><span class="st">' + assignedStagePreview(w) + '</span><span class="stgt" aria-label="Current stage is ' + esc(SL(w.status)) + '">' + assignedStagePreview(w) + '</span>' + fu + '<span class="last">' + esc(ucfirst(agoText(w.last))) + '</span></button>' + acts + '</div>';
       }).join('');
     }).join('');
-    h += '<div class="split' + (state.showDetail ? ' show-detail' : '') + '"><div class="list' + (state.closedOpen ? ' closed-open' : '') + (state.lostOpen ? ' lost-open' : '') + '" role="list"><div class="qhead" aria-hidden="true"><span>Sr.</span><span>' + (isScale() ? 'Lead' : 'Store') + '</span><span>Stage</span><span>Follow-up</span><span class="c-last">Last touched</span><span></span></div>' + body + '</div>' + detail(cur) + '</div>';
+    h += '<div class="split' + (state.showDetail ? ' show-detail' : '') + '"><div class="list' + (closedOpen ? ' closed-open' : '') + (lostOpen ? ' lost-open' : '') + '" role="list"><div class="qhead" aria-hidden="true"><span>Sr.</span><span>' + (isScale() ? 'Lead' : 'Store') + '</span><span>Stage</span><span>Follow-up</span><span class="c-last">Last touched</span><span></span></div>' + body + '</div>' + detail(cur) + '</div>';
     view.innerHTML = h;
     const ta = maybeEl('note', HTMLTextAreaElement);
     if (ta && draft) ta.value = draft;
@@ -2686,6 +2695,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       if (k === 'today') {
         state.tab = 'assigned';
         state.qf = '';
+        state.stageFilter = '';
         state.showDetail = false;
         state.open = '';
         settleBar();
@@ -2716,6 +2726,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (kg) {
       state.tab = 'assigned';
       state.qf = '';
+      state.stageFilter = '';
       state.showDetail = false;
       state.open = '';
       settleBar();
@@ -2724,16 +2735,14 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       animateView('tab');
       return;
     }
-    const sfb = closestOf(e, '[data-sfbtn]');
-    if (sfb) {
-      setOpen(state.open === 'sf' ? '' : 'sf');
-      return;
-    }
-    const sfo = closestOf(e, '[data-sfopt]');
-    if (sfo) {
-      state.stageFilter = ds(sfo, 'sfopt');
+    const stab = closestOf(e, '[data-stab]');
+    if (stab) {
+      state.stageFilter = ds(stab, 'stab');
+      state.selected = null; /* the first lead of the new tab is shown, not the one that was open */
+      state.showDetail = false;
       state.open = '';
       renderAssigned();
+      window.scrollTo(0, 0);
       return;
     }
     const qf = closestOf(e, '[data-qf]');
