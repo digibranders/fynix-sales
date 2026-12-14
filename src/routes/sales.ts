@@ -33,6 +33,7 @@ const claimBody = z.object({ leadId: z.string().min(1).max(64), workspaceId: z.s
 const MAX_BULK_CLAIM = 50;
 /** The same words sent again for the same stage within this time are a retry of one note, not a second note. */
 const REPEAT_NOTE_MS = 10 * 60_000;
+const REPEAT_CALL_MS = 60_000;
 const bulkClaimBody = z.object({ workspaceId: z.string().min(1).max(80), leadIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_BULK_CLAIM) });
 /** A comma-separated list of contact details; anything unknown is ignored. */
 const details = z
@@ -277,6 +278,20 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
       await run(db, 'UPDATE claims SET last_activity_at = ? WHERE id = ?', [now, claim.id]);
     });
     return await claimDto(db, claim.id);
+  });
+
+  /** The salesperson tapped Call on one of their leads. A second tap straight after is the same call. */
+  app.post<{ Params: { id: string } }>('/api/sales/claims/:id/calls', async (request) => {
+    const user = salesUser(request);
+    const claim = await ownedClaim(db, request.params.id, user.id);
+    await tx(db, async (db) => {
+      const now = Date.now();
+      // Holding the claim makes a second tap arriving at the same moment wait and then see the first.
+      await run(db, 'SELECT id FROM claims WHERE id = ? FOR UPDATE', [claim.id]);
+      const repeat = await one(db, 'SELECT 1 AS x FROM call_taps WHERE claim_id = ? AND user_id = ? AND at > ? LIMIT 1', [claim.id, user.id, now - REPEAT_CALL_MS]);
+      if (!repeat) await run(db, 'INSERT INTO call_taps (claim_id, user_id, at) VALUES (?, ?, ?)', [claim.id, user.id, now]);
+    });
+    return { ok: true };
   });
 
   app.post<{ Params: { id: string } }>('/api/sales/claims/:id/notes', async (request, reply) => {

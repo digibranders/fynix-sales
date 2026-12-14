@@ -58,7 +58,7 @@ export function ico(n: string): string {
 export const GROUPS_Q: Pair[] = [['new', 'New'], ['od', 'Overdue'], ['today', 'Today'], ['later', 'Later'], ['none', 'No follow-up'], ['closed', 'Paid'], ['lost', 'Lost']];
 export const CAL_DAYS: string[] = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 export const THEMES: Pair[] = [['light', 'Light'], ['dark', 'Dark'], ['system', 'Auto']];
-export const KP_PERIODS: readonly (readonly [string, string, string])[] = [['today', 'Today', 'Today'], ['7d', '7 days', '7 days'], ['month', 'This month', 'Month']];
+export const KP_PERIODS: readonly (readonly [string, string, string])[] = [['today', 'Today', 'Today'], ['week', 'This week', 'Week'], ['month', 'This month', 'Month'], ['custom', 'Custom', 'Custom']];
 
 /* quick-action app icons: Call (green), WhatsApp (the official logo, path from Simple Icons, CC0), Email (blue), same tile style as the workspace icons */
 const ACT: Record<string, TileSpec> = {
