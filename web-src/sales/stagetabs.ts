@@ -5,9 +5,9 @@ export interface StageTab {
   count: number;
 }
 
-/** One tab for each stage that has leads, in the order the stages are given. */
-export function stageTabs(statuses: readonly string[], order: readonly string[]): StageTab[] {
-  return order.map((stage) => ({ stage, count: statuses.filter((s) => s === stage).length })).filter((tab) => tab.count > 0);
+/** One tab for each stage that has leads, in the order the stages are given. The chosen one stays even at 0, so a search does not make it vanish. */
+export function stageTabs(statuses: readonly string[], order: readonly string[], chosen = ''): StageTab[] {
+  return order.map((stage) => ({ stage, count: statuses.filter((s) => s === stage).length })).filter((tab) => tab.count > 0 || tab.stage === chosen);
 }
 
 /** Whether a lead is listed under the chosen tab ('' is All). The lead that is open stays, so changing its stage does not swap it for another. */
