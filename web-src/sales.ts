@@ -21,7 +21,7 @@ import type {
 } from './sales/types.js';
 import {
   SL, agoText, catLabel, dayOffset, diffDays, domain, esc, fmtAt, fuFull, fuText, has, pad2, plural, safeUrl,
-  sclass, shiftM, socialLabel, sysText, toTitleCase, ucfirst, waLinkOf, monthKey,
+  sclass, shiftM, socialLabel, sysText, toTitleCase, ucfirst, waLinkOf, monthKey, matchesPhone,
 } from './sales/util.js';
 
 /** Fields a claim can change from the Assigned panel. */
@@ -270,7 +270,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   }
   function matchQ(l: Lead): boolean {
     const q = state.q.trim().toLowerCase();
-    return !q || (l.name + ' ' + (l.company || '') + ' ' + (l.title || '') + ' ' + (l.keywords || '') + ' ' + l.area + ' ' + l.cat + ' ' + l.email.join(' ')).toLowerCase().indexOf(q) > -1;
+    return !q || (l.name + ' ' + (l.company || '') + ' ' + (l.title || '') + ' ' + (l.keywords || '') + ' ' + l.area + ' ' + l.cat + ' ' + l.email.join(' ')).toLowerCase().indexOf(q) > -1 || matchesPhone(q, [l.phone, l.personalNumber]);
   }
   function mapsUrl(l: Lead): string {
     return 'https://www.google.com/maps/place/?q=place_id:' + encodeURIComponent(l.pid);
@@ -1532,14 +1532,15 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const draft = draftEl ? draftEl.value : '';
     const owned = mine();
     const found = owned.filter((l) => matchQ(l));
-    const tabs = stageTabs(found.map((l) => claim(l).status), ALLSTAGES);
+    const tabs = stageTabs(found.map((l) => claim(l).status), ALLSTAGES, state.stageFilter);
     const tab = state.stageFilter;
     /* on a phone a lead is only "open" while its detail is on screen */
     const openId = state.showDetail || !isPhone() ? state.selected : null;
     const list = found.filter((l) => inTab({ id: l.id, status: claim(l).status }, tab, openId));
-    /* Paid and Lost fold away in the full list, but not when their own tab was tapped */
-    const closedOpen = state.closedOpen || tab === 'Won';
-    const lostOpen = state.lostOpen || isOff(tab);
+    /* Paid and Lost fold away in the full list, but not when their own tab was tapped, nor while searching, or a match would be hidden */
+    const searching = state.q.trim() !== '';
+    const closedOpen = searching || state.closedOpen || tab === 'Won';
+    const lostOpen = searching || state.lostOpen || isOff(tab);
 
 
     let h = '<div class="head' + (state.showDetail ? ' head-d' : '') + '">' + (state.showDetail ? '<button type="button" class="head-back" data-back aria-label="Back to the Assigned list"><svg viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1L1 7l6 6"/></svg></button>' : '') + '<h1>Assigned</h1><span class="sub">' + esc(svcName()) + '</span></div>';
@@ -1590,7 +1591,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
                 : '<span class="v-lead-badge v-lead-pending" title="Awaiting Manager Verification"><svg viewBox="0 0 8 8" class="v-mb-ic" aria-hidden="true"><circle cx="4" cy="4" r="3"/></svg>Pending</span>')
           : '';
         return '<div class="item-wrap' + (hasAct ? ' has-act' : '') + (closed ? ' closed-item' : '') + (lost ? ' lost-item' : '') + '"><button class="item" role="listitem" data-pick="' + l.id + '" aria-current="' + (l.id === state.selected) + '"><span class="no num">' + n + '</span>' +
-          '<span class="name">' + esc(toTitleCase(l.name)) + vBadge + '</span><span class="m-sub">' + subTxt + '</span><span class="st">' + assignedStagePreview(w) + '</span><span class="stgt" aria-label="Current stage is ' + esc(SL(w.status)) + '">' + assignedStagePreview(w) + '</span>' + fu + '<span class="last">' + esc(ucfirst(agoText(w.last))) + '</span></button>' + acts + '</div>';
+          '<span class="name">' + esc(toTitleCase(l.name)) + vBadge + (pNum ? '<span class="tel num">' + esc(pNum) + '</span>' : '') + '</span><span class="m-sub">' + subTxt + '</span><span class="st">' + assignedStagePreview(w) + '</span><span class="stgt" aria-label="Current stage is ' + esc(SL(w.status)) + '">' + assignedStagePreview(w) + '</span>' + fu + '<span class="last">' + esc(ucfirst(agoText(w.last))) + '</span></button>' + acts + '</div>';
       }).join('');
     }).join('');
     h += '<div class="split' + (state.showDetail ? ' show-detail' : '') + '"><div class="list' + (closedOpen ? ' closed-open' : '') + (lostOpen ? ' lost-open' : '') + '" role="list"><div class="qhead" aria-hidden="true"><span>Sr.</span><span>' + (isScale() ? 'Lead' : 'Store') + '</span><span>Stage</span><span>Follow-up</span><span class="c-last">Last touched</span><span></span></div>' + body + '</div>' + detail(cur) + '</div>';

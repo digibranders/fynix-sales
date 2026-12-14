@@ -51,6 +51,14 @@ export function waLinkOf(wa: string, phone: string): string {
   return d ? 'https://wa.me/' + d : '';
 }
 
+/** Whether a search typed as a number (digits, spaces, + - brackets) is part of any of these numbers, however they are spaced. */
+export function matchesPhone(query: string, numbers: readonly string[]): boolean {
+  if (!/^[\d\s+()-]+$/.test(query)) return false;
+  const wanted = query.replace(/\D/g, '');
+  /* one or two digits would match almost every lead */
+  return wanted.length >= 3 && numbers.some((n) => n.replace(/\D/g, '').includes(wanted));
+}
+
 /* ---------- dates ---------- */
 
 export function fmtAt(ms: number): string {
