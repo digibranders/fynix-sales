@@ -56,6 +56,15 @@ function isTab(t: string): t is Tab {
 function isDdId(id: string): id is DdId {
   return id === 'area' || id === 'grp' || id === 'cat';
 }
+/** The three KPI boxes. */
+const KPI_BOXES = { assigned: 'Assigned', contacted: 'Contacted', paid: 'Paid' } as const;
+type KpiBox = keyof typeof KPI_BOXES;
+function isKpiBox(k: string): k is KpiBox {
+  return k === 'assigned' || k === 'contacted' || k === 'paid';
+}
+const DATE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+const GO_ARROW = '<svg viewBox="0 0 8 12" aria-hidden="true"><path d="M1.5 1.5L6 6l-4.5 4.5"/></svg>';
+
 function isKpiPeriod(p: string): p is KpiPeriod {
   return p === 'today' || p === 'week' || p === 'month' || p === 'custom';
 }
@@ -181,7 +190,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   const state: AppState = {
     user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
-    kpiPeriod: 'month', kpiFrom: dayOffset(0), kpiTo: dayOffset(0), read: {}, modal: null, picked: [], pickArmed: false,
+    kpiPeriod: 'month', kpiFrom: dayOffset(0), kpiTo: dayOffset(0), kpiCal: '', kpiCalMonth: '', kpiPick: null, read: {}, modal: null, picked: [], pickArmed: false,
   };
   DATA.reads.forEach((k) => {
     state.read[k] = true;
@@ -699,6 +708,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     state.selected = null;
     state.showDetail = false;
     state.q = state.area = state.cat = '';
+    state.kpiPick = null;
     state.grp = '';
     state.need = defaultNeed();
     state.without = defaultWithout();
@@ -1537,21 +1547,26 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const tab = state.stageFilter;
     /* on a phone a lead is only "open" while its detail is on screen */
     const openId = state.showDetail || !isPhone() ? state.selected : null;
-    const list = found.filter((l) => inTab({ id: l.id, status: claim(l).status }, tab, openId));
+    const pick = state.kpiPick;
+    const picked = new Set(pick);
+    const list = found.filter((l) => pick ? picked.has(l.id) || l.id === openId : inTab({ id: l.id, status: claim(l).status }, tab, openId));
     /* Paid and Lost fold away in the full list, but not when their own tab was tapped, nor while searching, or a match would be hidden */
     const searching = state.q.trim() !== '';
-    const closedOpen = searching || state.closedOpen || tab === 'Won';
-    const lostOpen = searching || state.lostOpen || isOff(tab);
+    const closedOpen = searching || state.closedOpen || tab === 'Won' || pick !== null;
+    const lostOpen = searching || state.lostOpen || isOff(tab) || pick !== null;
 
 
     let h = '<div class="head' + (state.showDetail ? ' head-d' : '') + '">' + (state.showDetail ? '<button type="button" class="head-back" data-back aria-label="Back to the Assigned list"><svg viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1L1 7l6 6"/></svg></button>' : '') + '<h1>Assigned</h1><span class="sub">' + esc(svcName()) + '</span></div>';
     const tabBtn = (stage: string, label: string, count: number): string =>
-      '<button type="button" class="stab" data-stab="' + esc(stage) + '" aria-pressed="' + (tab === stage) + '">' + esc(label) + '<small>' + count + '</small></button>';
+      '<button type="button" class="stab" data-stab="' + esc(stage) + '" aria-pressed="' + (!pick && tab === stage) + '">' + esc(label) + '<small>' + count + '</small></button>';
     if (owned.length) {
       h += '<div class="stabs' + (state.showDetail ? ' stabs-d' : '') + '" role="group" aria-label="Show one stage">' + tabBtn('', 'All', found.length) + tabs.map((t) => tabBtn(t.stage, SL(t.stage), t.count)).join('') + '</div>';
     }
     if (!list.length) {
-      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + (owned.length ? 'No leads match' : 'Nothing assigned yet') + '</b>' + (owned.length ? 'Clear the search or tap All.' : 'Open Leads and assign a lead to yourself.') + '</div></div>';
+      const none = !owned.length ? ['Nothing assigned yet', 'Open Leads and assign a lead to yourself.']
+        : pick ? ['No leads here', 'Tap All to see every lead.']
+          : ['No leads match', 'Clear the search or tap All.'];
+      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + none[0] + '</b>' + none[1] + '</div></div>';
       return;
     }
     const all = queue(list);
@@ -2347,18 +2362,45 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const h = claim(l).history || [];
     return h.length > 0 && h[0].t >= start && h[0].t < end;
   }
-  /* Three boxes: Assigned (just the number), then Contacted and Won, each the number big with "of <monthly target>" small under it. */
-  function statStrip(assigned: number, contacted: number, closed: number, showTarget: boolean, aria: string, verifiedClosed?: number): string {
-    function box(n: number, label: string, target: number, sub?: string): string {
-      return '<div><b class="num">' + n + '</b><small class="pf-of">' + (sub !== undefined ? sub : (showTarget && target ? 'of ' + target : '&nbsp;')) + '</small><span>' + label + '</span></div>';
+  /* The leads a KPI box counts, so the number and the list it opens always agree. */
+  function kpiLeads(kind: KpiBox, since: number, until: number): Lead[] {
+    return mine().filter((l) => kind === 'assigned' ? assignedIn(l, since, until)
+      : kind === 'contacted' ? leftNewIn(l, since, until)
+        : enteredIn(l, 'Won', since, until) && claim(l).verified !== 2);
+  }
+  function openKpiBox(kind: KpiBox): void {
+    const { since, until } = periodRange(state.kpiPeriod, state.kpiFrom, state.kpiTo);
+    state.kpiPick = kpiLeads(kind, since, until).map((l) => l.id);
+    state.tab = 'assigned';
+    state.q = '';
+    el<HTMLInputElement>('gq').value = '';
+    state.qf = '';
+    state.stageFilter = '';
+    state.selected = null;
+    state.showDetail = false;
+    state.open = '';
+    settleBar();
+    window.scrollTo(0, 0);
+    render();
+    animateView('tab');
+  }
+
+  /* With `tappable`, each box is a button that opens its leads. */
+  function statStrip(assigned: number, contacted: number, closed: number, showTarget: boolean, aria: string, verifiedClosed?: number, tappable = false): string {
+    function box(kind: KpiBox, n: number, target: number, sub?: string): string {
+      const label = KPI_BOXES[kind];
+      const inner = '<b class="num">' + n + '</b><small class="pf-of">' + (sub !== undefined ? sub : (showTarget && target ? 'of ' + target : '&nbsp;')) + '</small>';
+      return tappable
+        ? '<button type="button" class="pf-go" data-kbox="' + kind + '">' + inner + '<span>' + label + GO_ARROW + '</span></button>'
+        : '<div>' + inner + '<span>' + label + '</span></div>';
     }
     const closedSub = verifiedClosed !== undefined && closed > 0
       ? (verifiedClosed + ' of ' + closed + ' verified')
       : (showTarget && TARGETS.won ? 'of ' + TARGETS.won : '&nbsp;');
     return '<div class="pf-stats" role="group" aria-label="' + esc(aria) + '">' +
-      box(assigned, 'Assigned', 0) +
-      box(contacted, 'Contacted', TARGETS.contacted) +
-      box(verifiedClosed !== undefined ? verifiedClosed : closed, 'Paid', TARGETS.won, closedSub) +
+      box('assigned', assigned, 0) +
+      box('contacted', contacted, TARGETS.contacted) +
+      box('paid', verifiedClosed !== undefined ? verifiedClosed : closed, TARGETS.won, closedSub) +
       '</div>';
   }
 
@@ -2376,8 +2418,47 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     });
   }
 
-  /* `datesOnly` redraws what is under the date fields, so typing in one is not interrupted. */
-  function renderKpi(datesOnly = false): void {
+  /* From and To for a custom period: two fields, and one calendar under them that shows the range. */
+  function rangePicker(): string {
+    const field = (which: 'from' | 'to', label: string, key: string): string =>
+      '<button type="button" class="kr-f" data-krange="' + which + '" aria-haspopup="dialog" aria-expanded="' + (state.kpiCal === which) + '"><span class="kr-t"><small>' + label + '</small><b>' +
+      esc(new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) + '</b></span>' + DATE_ICON + '</button>';
+    return '<div class="krw"><div class="krange">' + field('from', 'From', state.kpiFrom) + field('to', 'To', state.kpiTo) + '</div>' + (state.kpiCal ? rangeCalendar() : '') + '</div>';
+  }
+  function rangeCalendar(): string {
+    const today = dayOffset(0);
+    const ym = state.kpiCalMonth || today.slice(0, 7);
+    const y = parseInt(ym.slice(0, 4), 10);
+    const m = parseInt(ym.slice(5, 7), 10) - 1;
+    const first = new Date(y, m, 1);
+    let days = '';
+    for (let i = 0; i < (first.getDay() + 6) % 7; i++) days += '<span></span>';
+    for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
+      const key = y + '-' + pad2(m + 1) + '-' + pad2(d);
+      const end = key === state.kpiFrom || key === state.kpiTo;
+      days += '<button type="button" class="cal-d' + (end ? ' sel' : key > state.kpiFrom && key < state.kpiTo ? ' in' : '') + (key === today ? ' today' : '') + '" data-krday="' + key + '"' + (end ? ' aria-pressed="true"' : '') + (key > today ? ' disabled' : '') + '>' + d + '</button>';
+    }
+    return '<div class="kr-pop" role="dialog" aria-label="' + (state.kpiCal === 'from' ? 'Start date' : 'End date') + '"><div class="cal-h">' +
+      '<button type="button" class="cal-nav" data-krnav="-1" aria-label="Previous month"><svg viewBox="0 0 6 10" aria-hidden="true"><path d="M5 1L1 5l4 4"/></svg></button>' +
+      '<span>' + esc(first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) + '</span>' +
+      '<button type="button" class="cal-nav" data-krnav="1" aria-label="Next month"' + (ym >= today.slice(0, 7) ? ' disabled' : '') + '><svg viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></button></div>' +
+      '<div class="cal-w">' + CAL_DAYS.map((d) => '<span>' + d + '</span>').join('') + '</div><div class="cal-g">' + days + '</div></div>';
+  }
+  /* The start moves on to the end; an end before the start takes the start with it. */
+  function pickRangeDay(key: string): void {
+    if (state.kpiCal === 'from') {
+      state.kpiFrom = key;
+      if (state.kpiTo < key) state.kpiTo = key;
+      state.kpiCal = 'to';
+    } else {
+      state.kpiTo = key;
+      if (state.kpiFrom > key) state.kpiFrom = key;
+      state.kpiCal = '';
+    }
+    renderKpi();
+  }
+
+  function renderKpi(): void {
     const m = mine();
     const by: Record<string, number> = {};
     ALLSTAGES.forEach((s) => {
@@ -2389,8 +2470,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const p = state.kpiPeriod;
     const { since, until } = periodRange(p, state.kpiFrom, state.kpiTo);
     const month = (p === 'month');
-    const contacted = m.filter((l) => leftNewIn(l, since, until)).length;
-    const wonLeads = m.filter((l) => enteredIn(l, 'Won', since, until) && claim(l).verified !== 2);
+    const contacted = kpiLeads('contacted', since, until).length;
+    const wonLeads = kpiLeads('paid', since, until);
     const won = wonLeads.length;
     const verifiedWon = wonLeads.filter((l) => claim(l).verified === 1).length;
     const openL = m.filter((l) => !isEnded(claim(l).status));
@@ -2419,11 +2500,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const day = (ms: number): string => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     const span = day(since) === day(until - 1) ? day(since) : day(since) + ' – ' + day(until - 1);
     const title = month ? 'Monthly target' : p === 'today' ? 'Today' : p === 'week' ? 'This week' : span;
-    const dateInput = (id: string, label: string, value: string): string =>
-      '<label>' + label + '<input type="date" id="' + id + '" value="' + esc(value) + '" max="' + dayOffset(0) + '"></label>';
-    if (p === 'custom') h += '<div class="krange">' + dateInput('kp-from', 'From', state.kpiFrom) + dateInput('kp-to', 'To', state.kpiTo) + '</div>';
+    if (p === 'custom') h += rangePicker();
     const body = '<h3 class="kp-sh">' + esc(title) + '</h3>' +
-      statStrip(m.filter((l) => assignedIn(l, since, until)).length, contacted, won, month, month ? 'Monthly target' : 'Counts for the period', verifiedWon) +
+      statStrip(kpiLeads('assigned', since, until).length, contacted, won, month, month ? 'Monthly target' : 'Counts for the period', verifiedWon, true) +
       (month ? '<p class="sm kpnote">This month · ' + Math.round(monthElapsed() * 100) + '% of the month gone</p>' : '<p class="sm kpnote">Counts for ' + (p === 'today' ? 'today' : esc(span)) + ' · targets show on This month</p>') +
       att +
       '<div class="kcols"><section class="ksec"><h3>Pipeline now</h3>' +
@@ -2433,9 +2512,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       '<section class="ksec"><h3>Latest updates</h3>' + (acts.length ? acts.map((a) => {
         return '<div class="act"><div class="c-meta"><b>' + esc(a.lead.name) + '</b><span>' + esc(fmtAt(a.c.at)) + '</span><span class="st kc-' + kindOf(a.c.stage) + '">' + esc(SL(a.c.stage)) + '</span></div><p class="c-body">' + esc(a.c.text) + '</p></div>';
       }).join('') : '<p class="muted">No notes yet. Notes you add on assigned stores show up here.</p>') + '</section></div>';
-    const shownBody = maybeEl('kp-body', HTMLDivElement);
-    if (datesOnly && shownBody) shownBody.innerHTML = body;
-    else view.innerHTML = h + '<div id="kp-body">' + body + '</div>';
+    view.innerHTML = h + body;
   }
 
   const COPY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
@@ -2463,6 +2540,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   /* ---------- wiring ---------- */
   function render(): void {
     if (TAB_ORDER.indexOf(state.tab) < 0) state.tab = 'info'; /* a tab this person does not have */
+    if (state.tab !== 'assigned') state.kpiPick = null; /* leaving Assigned drops the KPI selection */
+    if (state.tab !== 'kpi') state.kpiCal = '';
     chrome();
     const draw: Record<Tab, () => void> = { info: renderInfo, assigned: renderAssigned, kpi: renderKpi, coupons: renderCoupons, profile: renderProfile };
     draw[state.tab]();
@@ -2523,13 +2602,11 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       if (state.open !== 'nt') renderNt();
     }, 0);
   });
-  document.addEventListener('change', (e) => {
-    if (!(e.target instanceof HTMLInputElement) || (e.target.id !== 'kp-from' && e.target.id !== 'kp-to')) return;
-    /* a half-typed year reads as 0002 and the like; wait for a whole date */
-    if (!/^20\d\d-/.test(e.target.value)) return;
-    if (e.target.id === 'kp-from') state.kpiFrom = e.target.value;
-    else state.kpiTo = e.target.value;
-    renderKpi(true);
+  /* a tap anywhere else closes the From / To calendar */
+  document.addEventListener('click', (e) => {
+    if (!state.kpiCal || closestOf(e, '.krw')) return;
+    state.kpiCal = '';
+    if (state.tab === 'kpi') renderKpi();
   });
   /* the tel: link still opens the dialler; this only counts the tap */
   document.addEventListener('click', (e) => {
@@ -2750,6 +2827,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (kp) {
       const period = ds(kp, 'kp');
       if (isKpiPeriod(period)) state.kpiPeriod = period;
+      state.kpiCal = '';
       renderKpi();
       return;
     }
@@ -2766,8 +2844,34 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       animateView('tab');
       return;
     }
+    const krange = closestOf(e, '[data-krange]');
+    if (krange) {
+      const which = ds(krange, 'krange') === 'to' ? 'to' : 'from';
+      state.kpiCal = state.kpiCal === which ? '' : which;
+      state.kpiCalMonth = (which === 'to' ? state.kpiTo : state.kpiFrom).slice(0, 7);
+      renderKpi();
+      return;
+    }
+    const krNav = closestOf(e, '[data-krnav]');
+    if (krNav) {
+      state.kpiCalMonth = shiftM(state.kpiCalMonth, Number(ds(krNav, 'krnav')));
+      renderKpi();
+      return;
+    }
+    const krDay = closestOf(e, '[data-krday]');
+    if (krDay) {
+      pickRangeDay(ds(krDay, 'krday'));
+      return;
+    }
+    const kbox = closestOf(e, '[data-kbox]');
+    if (kbox) {
+      const kind = ds(kbox, 'kbox');
+      if (isKpiBox(kind)) openKpiBox(kind);
+      return;
+    }
     const stab = closestOf(e, '[data-stab]');
     if (stab) {
+      state.kpiPick = null;
       state.stageFilter = ds(stab, 'stab');
       state.selected = null; /* the first lead of the new tab is shown, not the one that was open */
       state.showDetail = false;

@@ -228,7 +228,12 @@ export interface AppState {
   /** The custom range on KPIs, as YYYY-MM-DD. */
   kpiFrom: string;
   kpiTo: string;
+  /** Which of From and To the calendar is open for ('' when closed), and the month it shows. */
+  kpiCal: '' | 'from' | 'to';
+  kpiCalMonth: string;
   read: Record<string, boolean>;
+  /** The leads behind a KPI box, while Assigned shows only those; null otherwise. */
+  kpiPick: string[] | null;
   /** Which modal is showing: a lead id, or the name of a sheet. */
   modal: string | null;
 }
