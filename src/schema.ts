@@ -197,6 +197,22 @@ export const notes = pgTable(
   (t) => [index('idx_notes_claim').on(t.claimId)],
 );
 
+/** Each time a salesperson tapped Call on a lead they own. A tap, not proof the call connected. */
+export const callTaps = pgTable(
+  'call_taps',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    claimId: text('claim_id')
+      .notNull()
+      .references(() => claims.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    at: ms('at').notNull(),
+  },
+  (t) => [index('idx_call_taps_claim').on(t.claimId)],
+);
+
 export const notices = pgTable(
   'notices',
   {

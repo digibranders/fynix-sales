@@ -15,6 +15,8 @@ import type { Busy } from './sales/popup.js';
 import { createStageSaver, restoreStage, withStage } from './sales/stagesave.js';
 import { recentActivity, stagesToShow } from './sales/notesview.js';
 import { inTab, newestFirst, stageTabs } from './sales/stagetabs.js';
+import { atLatest, callRange, callsNote, periodRange, stepCalls, workIn } from './sales/calls.js';
+import type { CallView, LeadWork } from './sales/calls.js';
 import type {
   ActivityItem, AppState, Bootstrap, Claim, ClaimComment, DdId, DdItem, FilterDrawerState, FoundNote, GbcCategory,
   GbcData, KpiPeriod, Lead, Me, Message, Notice, NoticeItem, OwnCoupon, OwnNote, QueueGroup, Report, ServerLead, Service, Tab, Targets, OpenFacets, OpenPage,
@@ -55,8 +57,12 @@ function isTab(t: string): t is Tab {
 function isDdId(id: string): id is DdId {
   return id === 'area' || id === 'grp' || id === 'cat';
 }
+/** The value of the Assigned filter while it lists called leads. Not a stage name. */
+const CALLED_TAB = 'called';
+const CAL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+
 function isKpiPeriod(p: string): p is KpiPeriod {
-  return p === 'today' || p === '7d' || p === 'month';
+  return p === 'today' || p === 'week' || p === 'month' || p === 'custom';
 }
 
 /* If something throws before the page is drawn, say so on screen instead of showing nothing. */
@@ -180,7 +186,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   const state: AppState = {
     user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
-    kpiPeriod: 'month', read: {}, modal: null, picked: [], pickArmed: false,
+    kpiPeriod: 'month', kpiFrom: dayOffset(0), kpiTo: dayOffset(0), callView: 'today', callDate: '', callCalMonth: '', callCalOpen: false, read: {}, modal: null, picked: [], pickArmed: false,
   };
   DATA.reads.forEach((k) => {
     state.read[k] = true;
@@ -1522,9 +1528,59 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function waLink(l: Lead): string {
     return waLinkOf(l.wa, l.phone);
   }
-  function actBtn(href: string, kind: string, label: string, ext?: boolean): string {
+  function actBtn(href: string, kind: string, label: string, ext?: boolean, callOf?: string): string {
     const tile = tileOf(kind);
-    return href ? '<a class="actb" href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener noreferrer"' : '') + '>' + tile + label + '</a>' : '<span class="actb off">' + tile + label + '</span>';
+    return href ? '<a class="actb" href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener noreferrer"' : '') + (callOf ? ' data-call="' + callOf + '"' : '') + '>' + tile + label + '</a>' : '<span class="actb off">' + tile + label + '</span>';
+  }
+
+  /* Today, This week and This month with arrows and a calendar, as on the manager page. It lists the leads called then. */
+  function callControl(active: boolean): string {
+    const { callView: view, callDate: date } = state;
+    const unit = view === 'week' || view === 'month' ? view : 'day';
+    const seg = ([['today', 'Today'], ['week', 'This week'], ['month', 'This month']] as const).map(([k, label]) =>
+      '<button type="button" data-cq="' + k + '" aria-pressed="' + (active && view === k) + '">' + label + '</button>').join('');
+    return '<div class="cq' + (state.showDetail ? ' stabs-d' : '') + '"><div class="cq-seg" role="group" aria-label="Leads called">' + seg + '</div>' +
+      '<div class="cq-date">' +
+      '<button type="button" class="cq-step" data-cqstep="-1" aria-label="Previous ' + unit + '">&#8249;</button>' +
+      '<button type="button" class="cq-pick' + (active && view === 'date' ? ' on' : '') + '" data-cqcal aria-expanded="' + state.callCalOpen + '" aria-haspopup="dialog" title="Pick a date">' + CAL_ICON + '<span>' + esc(callsNote(view, date)) + '</span></button>' +
+      '<button type="button" class="cq-step" data-cqstep="1" aria-label="Next ' + unit + '"' + (atLatest(view, date) ? ' disabled' : '') + '>&#8250;</button>' +
+      (state.callCalOpen ? callCalendar() : '') + '</div></div>';
+  }
+
+  function callCalendar(): string {
+    const ym = state.callCalMonth || dayOffset(0).slice(0, 7);
+    const y = parseInt(ym.slice(0, 4), 10);
+    const m = parseInt(ym.slice(5, 7), 10) - 1;
+    const first = new Date(y, m, 1);
+    const today = dayOffset(0);
+    let days = '';
+    for (let i = 0; i < (first.getDay() + 6) % 7; i++) days += '<span></span>';
+    for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
+      const key = y + '-' + pad2(m + 1) + '-' + pad2(d);
+      const sel = state.callView === 'date' && key === state.callDate;
+      days += '<button type="button" class="cq-d' + (sel ? ' sel' : '') + (key === today ? ' now' : '') + '" data-cqday="' + key + '"' + (key > today ? ' disabled' : '') + '>' + d + '</button>';
+    }
+    return '<div class="cq-pop" role="dialog" aria-label="Pick a date"><div class="cq-h"><button type="button" class="cq-step" data-cqnav="-1" aria-label="Previous month">&#8249;</button>' +
+      '<b>' + esc(first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) + '</b>' +
+      '<button type="button" class="cq-step" data-cqnav="1" aria-label="Next month"' + (ym >= today.slice(0, 7) ? ' disabled' : '') + '>&#8250;</button></div>' +
+      '<div class="cq-w">' + CAL_DAYS.map((d) => '<span>' + d + '</span>').join('') + '</div><div class="cq-g">' + days + '</div></div>';
+  }
+
+  /* Switches the Assigned list to the leads called in a period. */
+  function showCalls(view: CallView, date: string): void {
+    state.callView = view;
+    state.callDate = date;
+    state.callCalOpen = false;
+    state.stageFilter = CALLED_TAB;
+    state.selected = null;
+    state.showDetail = false;
+    renderAssigned();
+  }
+
+  /* Under a lead in the called list: what was written in that period, or that nothing has been yet. */
+  function callLine(work: LeadWork | null): string {
+    if (!work?.updated) return '<span class="cu cu-none">No update yet</span>';
+    return '<span class="cu">' + esc(work.note || 'Stage updated') + '</span>';
   }
 
   function renderAssigned(): void {
@@ -1536,21 +1592,29 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const tab = state.stageFilter;
     /* on a phone a lead is only "open" while its detail is on screen */
     const openId = state.showDetail || !isPhone() ? state.selected : null;
-    const list = found.filter((l) => inTab({ id: l.id, status: claim(l).status }, tab, openId));
+    const called = tab === CALLED_TAB ? callRange(state.callView, state.callDate) : null;
+    const work = new Map(called ? found.map((l) => [l.id, workIn(claim(l), state.user, called.since, called.until)]) : []);
+    const wasCalled = (l: Lead): boolean => (work.get(l.id)?.calls ?? 0) > 0;
+    const list = found.filter((l) => called ? wasCalled(l) || l.id === openId : inTab({ id: l.id, status: claim(l).status }, tab, openId));
     /* Paid and Lost fold away in the full list, but not when their own tab was tapped, nor while searching, or a match would be hidden */
     const searching = state.q.trim() !== '';
-    const closedOpen = searching || state.closedOpen || tab === 'Won';
-    const lostOpen = searching || state.lostOpen || isOff(tab);
+    const closedOpen = searching || state.closedOpen || tab === 'Won' || called !== null;
+    const lostOpen = searching || state.lostOpen || isOff(tab) || called !== null;
 
 
     let h = '<div class="head' + (state.showDetail ? ' head-d' : '') + '">' + (state.showDetail ? '<button type="button" class="head-back" data-back aria-label="Back to the Assigned list"><svg viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1L1 7l6 6"/></svg></button>' : '') + '<h1>Assigned</h1><span class="sub">' + esc(svcName()) + '</span></div>';
     const tabBtn = (stage: string, label: string, count: number): string =>
       '<button type="button" class="stab" data-stab="' + esc(stage) + '" aria-pressed="' + (tab === stage) + '">' + esc(label) + '<small>' + count + '</small></button>';
     if (owned.length) {
-      h += '<div class="stabs' + (state.showDetail ? ' stabs-d' : '') + '" role="group" aria-label="Show one stage">' + tabBtn('', 'All', found.length) + tabs.map((t) => tabBtn(t.stage, SL(t.stage), t.count)).join('') + '</div>';
+      h += '<div class="abar">' + callControl(called !== null);
+      if (called) h += '<p class="cq-count' + (state.showDetail ? ' stabs-d' : '') + '">' + plural(found.filter(wasCalled).length) + ' called</p>';
+      h += '<div class="stabs' + (state.showDetail ? ' stabs-d' : '') + '" role="group" aria-label="Show one stage">' + tabBtn('', 'All', found.length) + tabs.map((t) => tabBtn(t.stage, SL(t.stage), t.count)).join('') + '</div></div>';
     }
     if (!list.length) {
-      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + (owned.length ? 'No leads match' : 'Nothing assigned yet') + '</b>' + (owned.length ? 'Clear the search or tap All.' : 'Open Leads and assign a lead to yourself.') + '</div></div>';
+      const none = !owned.length ? ['Nothing assigned yet', 'Open Leads and assign a lead to yourself.']
+        : called && !searching ? [state.callView === 'today' ? 'No calls yet today' : 'No calls in this period', 'Tap Call on a lead and it shows here.']
+          : ['No leads match', 'Clear the search or tap All.'];
+      view.innerHTML = h + '<div class="tablewrap"><div class="empty"><b>' + none[0] + '</b>' + none[1] + '</div></div>';
       return;
     }
     const all = queue(list);
@@ -1582,7 +1646,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
         const dg = pNum ? pNum.replace(/\D/g, '') : '';
         const wl = waLink(l);
         const subTxt = isScale() ? (esc([jobTitleOf(l), l.company].filter(Boolean).join(' · ') || l.city)) : esc(l.area || l.city);
-        const acts = hasAct ? '<span class="act2">' + (dg ? '<a class="a2" href="tel:+' + dg + '" aria-label="Call ' + esc(toTitleCase(l.name)) + '">' + tileOf('call') + '</a>' : '') + (wl ? '<a class="a2" href="' + esc(wl) + '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp ' + esc(toTitleCase(l.name)) + '">' + tileOf('whatsapp') + '</a>' : '') + '</span>' : '';
+        const acts = hasAct ? '<span class="act2">' + (dg ? '<a class="a2" data-call="' + l.id + '" href="tel:+' + dg + '" aria-label="Call ' + esc(toTitleCase(l.name)) + '">' + tileOf('call') + '</a>' : '') + (wl ? '<a class="a2" href="' + esc(wl) + '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp ' + esc(toTitleCase(l.name)) + '">' + tileOf('whatsapp') + '</a>' : '') + '</span>' : '';
         const vBadge = w.status === 'Won'
           ? (w.verified === 1
               ? '<span class="v-lead-badge v-lead-true" title="Verified by Manager"><svg viewBox="0 0 10 8" class="v-mb-ic" aria-hidden="true"><path d="M1 4l2.5 2.5L9 1"/></svg>Verified</span>'
@@ -1591,7 +1655,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
                 : '<span class="v-lead-badge v-lead-pending" title="Awaiting Manager Verification"><svg viewBox="0 0 8 8" class="v-mb-ic" aria-hidden="true"><circle cx="4" cy="4" r="3"/></svg>Pending</span>')
           : '';
         return '<div class="item-wrap' + (hasAct ? ' has-act' : '') + (closed ? ' closed-item' : '') + (lost ? ' lost-item' : '') + '"><button class="item" role="listitem" data-pick="' + l.id + '" aria-current="' + (l.id === state.selected) + '"><span class="no num">' + n + '</span>' +
-          '<span class="name">' + esc(toTitleCase(l.name)) + vBadge + (pNum ? '<span class="tel num">' + esc(pNum) + '</span>' : '') + '</span><span class="m-sub">' + subTxt + '</span><span class="st">' + assignedStagePreview(w) + '</span><span class="stgt" aria-label="Current stage is ' + esc(SL(w.status)) + '">' + assignedStagePreview(w) + '</span>' + fu + '<span class="last">' + esc(ucfirst(agoText(w.last))) + '</span></button>' + acts + '</div>';
+          '<span class="name">' + esc(toTitleCase(l.name)) + vBadge + (pNum ? '<span class="tel num">' + esc(pNum) + '</span>' : '') + (called ? callLine(work.get(l.id) ?? null) : '') + '</span><span class="m-sub">' + subTxt + '</span><span class="st">' + assignedStagePreview(w) + '</span><span class="stgt" aria-label="Current stage is ' + esc(SL(w.status)) + '">' + assignedStagePreview(w) + '</span>' + fu + '<span class="last">' + esc(ucfirst(agoText(w.last))) + '</span></button>' + acts + '</div>';
       }).join('');
     }).join('');
     h += '<div class="split' + (state.showDetail ? ' show-detail' : '') + '"><div class="list' + (closedOpen ? ' closed-open' : '') + (lostOpen ? ' lost-open' : '') + '" role="list"><div class="qhead" aria-hidden="true"><span>Sr.</span><span>' + (isScale() ? 'Lead' : 'Store') + '</span><span>Stage</span><span>Follow-up</span><span class="c-last">Last touched</span><span></span></div>' + body + '</div>' + detail(cur) + '</div>';
@@ -1955,7 +2019,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const pNum = isScale() ? (l.personalNumber || l.phone) : l.phone;
     const digits = pNum ? pNum.replace(/\D/g, '') : '';
     const mailHref = (isScale() && l.email.length) ? 'mailto:' + encodeURIComponent(l.email[0]) : '';
-    const acts = '<div class="acts">' + actBtn(digits ? 'tel:+' + digits : '', 'call', 'Call') + actBtn(waLink(l), 'whatsapp', 'WhatsApp', true) + (mailHref ? actBtn(mailHref, 'mail', 'Email') : '') + '</div>';
+    const acts = '<div class="acts">' + actBtn(digits ? 'tel:+' + digits : '', 'call', 'Call', false, l.id) + actBtn(waLink(l), 'whatsapp', 'WhatsApp', true) + (mailHref ? actBtn(mailHref, 'mail', 'Email') : '') + '</div>';
     const prog = '<div class="prog' + (won ? ' won' : '') + (lost ? ' lost' : '') + '" aria-hidden="true">' + STAGES.map((_s, i) => '<i' + ((won || lost || i <= idx) ? ' class="f"' : '') + '></i>').join('') + '</div>';
     const stageOpts = ALLSTAGES.map((s) => optHtml('data-stageopt', s, SL(s), '', s === w.status, false, '<span class="sd ' + sclass(s) + '"></span>')).join('');
     const stageBox = '<div class="combo"><button type="button" class="field combo-btn" data-stagebtn aria-haspopup="listbox" aria-expanded="' + (state.open === 'stage') + '"' + (stageSaver.isSaving(w.id) ? ' disabled' : '') + '><span><span class="sd ' + sclass(w.status) + '"></span>' + esc(SL(w.status)) + '</span>' + CHEV + '</button>' +
@@ -2006,7 +2070,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function renderProfile(): void {
     const u = self();
     const s = svc(state.service);
-    const start = periodStart('month');
+    const start = periodRange('month', '', '').since;
     const m = mine();
     const contacted = m.filter((l) => leftNewIn(l, start)).length;
     const wonLeads = m.filter((l) => enteredIn(l, 'Won', start) && claim(l).verified !== 2);
@@ -2326,20 +2390,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function kindOf(stage: string): string {
     return stage === 'Won' ? 'green' : (isOff(stage) ? 'red' : 'black');
   }
-  function periodStart(p: string): number {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    if (p === '7d') d.setDate(d.getDate() - 6);
-    else if (p === 'month') d.setDate(1);
-    return d.getTime();
+  function enteredIn(l: Lead, stage: string, start: number, end = Infinity): boolean {
+    return (claim(l).history || []).some((e) => e.s === stage && e.t >= start && e.t < end);
   }
-  function enteredIn(l: Lead, stage: string, start: number): boolean {
-    return (claim(l).history || []).some((e) => e.s === stage && e.t >= start);
-  }
-  function leftNewIn(l: Lead, start: number): boolean {
+  function leftNewIn(l: Lead, start: number, end = Infinity): boolean {
     const h = claim(l).history || [];
     for (let i = 0; i < h.length; i++) {
-      if (h[i].s !== 'New') return h[i].t >= start;
+      if (h[i].s !== 'New') return h[i].t >= start && h[i].t < end;
     }
     return false;
   }
@@ -2349,9 +2406,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     return d.getDate() / dim;
   }
 
-  function assignedIn(l: Lead, start: number): boolean {
+  function assignedIn(l: Lead, start: number, end = Infinity): boolean {
     const h = claim(l).history || [];
-    return h.length > 0 && h[0].t >= start;
+    return h.length > 0 && h[0].t >= start && h[0].t < end;
   }
   /* Three boxes: Assigned (just the number), then Contacted and Won, each the number big with "of <monthly target>" small under it. */
   function statStrip(assigned: number, contacted: number, closed: number, showTarget: boolean, aria: string, verifiedClosed?: number): string {
@@ -2368,7 +2425,26 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       '</div>';
   }
 
-  function renderKpi(): void {
+  /* Notes the tap straight away, so the count is right before the server answers. */
+  function recordCall(leadId: string): void {
+    const l = byId(leadId);
+    const w = l ? W(l) : null;
+    if (!l || !w || w.owner !== state.user) return;
+    const at = Date.now();
+    w.calls = [...(w.calls ?? []), at];
+    /* after the click has finished, so redrawing does not take the link away before the dialler opens */
+    setTimeout(() => {
+      if (state.tab === 'assigned') renderAssigned();
+    }, 0);
+    api('POST', '/api/sales/claims/' + encodeURIComponent(w.id) + '/calls').catch((e: unknown) => {
+      const now = W(l);
+      if (now) now.calls = (now.calls ?? []).filter((t) => t !== at);
+      failToast(e);
+    });
+  }
+
+  /* `datesOnly` redraws what is under the date fields, so typing in one is not interrupted. */
+  function renderKpi(datesOnly = false): void {
     const m = mine();
     const by: Record<string, number> = {};
     ALLSTAGES.forEach((s) => {
@@ -2378,10 +2454,10 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       by[claim(l).status]++;
     });
     const p = state.kpiPeriod;
-    const start = periodStart(p);
+    const { since, until } = periodRange(p, state.kpiFrom, state.kpiTo);
     const month = (p === 'month');
-    const contacted = m.filter((l) => leftNewIn(l, start)).length;
-    const wonLeads = m.filter((l) => enteredIn(l, 'Won', start) && claim(l).verified !== 2);
+    const contacted = m.filter((l) => leftNewIn(l, since, until)).length;
+    const wonLeads = m.filter((l) => enteredIn(l, 'Won', since, until) && claim(l).verified !== 2);
     const won = wonLeads.length;
     const verifiedWon = wonLeads.filter((l) => claim(l).verified === 1).length;
     const openL = m.filter((l) => !isEnded(claim(l).status));
@@ -2407,9 +2483,15 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       if (nodate) bits.push('<li><span class="num">' + nodate + '</span>' + (nodate === 1 ? 'lead has no follow-up date' : 'leads have no follow-up date') + '</li>');
       att = '<div class="katt ' + (overdue ? 'hot' : 'warn') + '"><div><div class="katt-t"><svg class="katt-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.3v.2"/></svg>Needs attention</div><ul class="katt-l">' + bits.join('') + '</ul></div><button type="button" class="btn assign" data-kgo="' + (overdue ? 'od' : 'later') + '">View in Assigned</button></div>';
     } else att = '<div class="katt calm"><span class="sm">Nothing overdue, and every Follow Up lead has a date.</span></div>';
-    h += '<h3 class="kp-sh">' + (month ? 'Monthly target' : (p === 'today' ? 'Today' : 'Last 7 days')) + '</h3>' +
-      statStrip(m.filter((l) => assignedIn(l, start)).length, contacted, won, month, month ? 'Monthly target' : 'Counts for the period', verifiedWon) +
-      (month ? '<p class="sm kpnote">This month · ' + Math.round(monthElapsed() * 100) + '% of the month gone</p>' : '<p class="sm kpnote">Counts for ' + (p === 'today' ? 'today' : 'the last 7 days') + ' · targets show on This month</p>') +
+    const day = (ms: number): string => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const span = day(since) === day(until - 1) ? day(since) : day(since) + ' – ' + day(until - 1);
+    const title = month ? 'Monthly target' : p === 'today' ? 'Today' : p === 'week' ? 'This week' : span;
+    const dateInput = (id: string, label: string, value: string): string =>
+      '<label>' + label + '<input type="date" id="' + id + '" value="' + esc(value) + '" max="' + dayOffset(0) + '"></label>';
+    if (p === 'custom') h += '<div class="krange">' + dateInput('kp-from', 'From', state.kpiFrom) + dateInput('kp-to', 'To', state.kpiTo) + '</div>';
+    const body = '<h3 class="kp-sh">' + esc(title) + '</h3>' +
+      statStrip(m.filter((l) => assignedIn(l, since, until)).length, contacted, won, month, month ? 'Monthly target' : 'Counts for the period', verifiedWon) +
+      (month ? '<p class="sm kpnote">This month · ' + Math.round(monthElapsed() * 100) + '% of the month gone</p>' : '<p class="sm kpnote">Counts for ' + (p === 'today' ? 'today' : esc(span)) + ' · targets show on This month</p>') +
       att +
       '<div class="kcols"><section class="ksec"><h3>Pipeline now</h3>' +
         ALLSTAGES.map((s) => {
@@ -2418,7 +2500,9 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       '<section class="ksec"><h3>Latest updates</h3>' + (acts.length ? acts.map((a) => {
         return '<div class="act"><div class="c-meta"><b>' + esc(a.lead.name) + '</b><span>' + esc(fmtAt(a.c.at)) + '</span><span class="st kc-' + kindOf(a.c.stage) + '">' + esc(SL(a.c.stage)) + '</span></div><p class="c-body">' + esc(a.c.text) + '</p></div>';
       }).join('') : '<p class="muted">No notes yet. Notes you add on assigned stores show up here.</p>') + '</section></div>';
-    view.innerHTML = h;
+    const shownBody = maybeEl('kp-body', HTMLDivElement);
+    if (datesOnly && shownBody) shownBody.innerHTML = body;
+    else view.innerHTML = h + '<div id="kp-body">' + body + '</div>';
   }
 
   const COPY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
@@ -2505,6 +2589,25 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     setTimeout(() => {
       if (state.open !== 'nt') renderNt();
     }, 0);
+  });
+  document.addEventListener('change', (e) => {
+    if (!(e.target instanceof HTMLInputElement) || (e.target.id !== 'kp-from' && e.target.id !== 'kp-to')) return;
+    /* a half-typed year reads as 0002 and the like; wait for a whole date */
+    if (!/^20\d\d-/.test(e.target.value)) return;
+    if (e.target.id === 'kp-from') state.kpiFrom = e.target.value;
+    else state.kpiTo = e.target.value;
+    renderKpi(true);
+  });
+  /* a tap anywhere else closes the calendar above the Assigned list */
+  document.addEventListener('click', (e) => {
+    if (!state.callCalOpen || closestOf(e, '.cq-date')) return;
+    state.callCalOpen = false;
+    if (state.tab === 'assigned') renderAssigned();
+  });
+  /* the tel: link still opens the dialler; this only counts the tap */
+  document.addEventListener('click', (e) => {
+    const call = closestOf(e, '[data-call]');
+    if (call) recordCall(ds(call, 'call'));
   });
   document.addEventListener('click', (e) => {
     const ne_ = closestOf(e, '[data-noteedit]');
@@ -2734,6 +2837,36 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       window.scrollTo(0, 0);
       render();
       animateView('tab');
+      return;
+    }
+    const cq = closestOf(e, '[data-cq]');
+    if (cq) {
+      const view = ds(cq, 'cq');
+      if (view === 'today' || view === 'week' || view === 'month') showCalls(view, '');
+      return;
+    }
+    const cqStep = closestOf(e, '[data-cqstep]');
+    if (cqStep) {
+      const next = stepCalls(state.callView, state.callDate, Number(ds(cqStep, 'cqstep')));
+      showCalls(next.view, next.date);
+      return;
+    }
+    if (closestOf(e, '[data-cqcal]')) {
+      state.callCalOpen = !state.callCalOpen;
+      state.callCalMonth = (state.callView === 'date' && state.callDate ? state.callDate : dayOffset(0)).slice(0, 7);
+      renderAssigned();
+      return;
+    }
+    const cqNav = closestOf(e, '[data-cqnav]');
+    if (cqNav) {
+      state.callCalMonth = shiftM(state.callCalMonth, Number(ds(cqNav, 'cqnav')));
+      renderAssigned();
+      return;
+    }
+    const cqDay = closestOf(e, '[data-cqday]');
+    if (cqDay) {
+      const key = ds(cqDay, 'cqday');
+      showCalls(key === dayOffset(0) ? 'today' : 'date', key === dayOffset(0) ? '' : key);
       return;
     }
     const stab = closestOf(e, '[data-stab]');

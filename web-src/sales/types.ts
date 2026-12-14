@@ -40,6 +40,8 @@ export interface Claim {
   next: string;
   last: number;
   comments: ClaimComment[];
+  /** When Call was tapped, oldest first. */
+  calls?: number[];
   verified?: number;
   verifiedAt?: number | null;
   verifiedBy?: string | null;
@@ -188,7 +190,7 @@ export interface Service {
 }
 
 export type Tab = 'info' | 'assigned' | 'kpi' | 'coupons' | 'profile';
-export type KpiPeriod = 'today' | '7d' | 'month';
+export type KpiPeriod = 'today' | 'week' | 'month' | 'custom';
 /** The three filter dropdowns. */
 export type DdId = 'area' | 'grp' | 'cat';
 
@@ -223,6 +225,14 @@ export interface AppState {
   /** Whether the Lost section (Lost and invalid leads) is expanded. */
   lostOpen: boolean;
   kpiPeriod: KpiPeriod;
+  /** The custom range on KPIs, as YYYY-MM-DD. */
+  kpiFrom: string;
+  kpiTo: string;
+  /** The called-leads control on Assigned: what it shows, the chosen day ('' for the current one) and its calendar. */
+  callView: 'today' | 'week' | 'month' | 'date';
+  callDate: string;
+  callCalMonth: string;
+  callCalOpen: boolean;
   read: Record<string, boolean>;
   /** Which modal is showing: a lead id, or the name of a sheet. */
   modal: string | null;

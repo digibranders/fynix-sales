@@ -45,6 +45,8 @@ export interface ClaimDto {
   next: string;
   last: number;
   comments: { id: number; by: string; at: number; text: string; stage: string; edited: boolean }[];
+  /** When the current owner tapped Call, oldest first. */
+  calls: number[];
   verified: number;
   verifiedAt: number | null;
   verifiedBy: string | null;
@@ -132,6 +134,7 @@ export async function claimDtos(db: Db, claimIds: string[]): Promise<Map<string,
       next: claim.next_follow_up ?? '',
       last: claim.last_activity_at,
       comments: [],
+      calls: [],
       verified: claim.verified ?? 0,
       verifiedAt: claim.verified_at,
       verifiedBy: claim.verified_by,
@@ -139,6 +142,13 @@ export async function claimDtos(db: Db, claimIds: string[]): Promise<Map<string,
     });
   }
   for (const event of events) result.get(event.claim_id)?.history.push({ s: event.status, t: event.at });
+  // Only the current owner's taps: a lead handed over does not carry the last person's calls with it.
+  const taps = await all<{ claim_id: string; at: number }>(
+    db,
+    `SELECT t.claim_id, t.at FROM call_taps t JOIN claims c ON c.id = t.claim_id AND c.owner_id = t.user_id WHERE t.claim_id IN (${marks}) ORDER BY t.at, t.id`,
+    claimIds,
+  );
+  for (const tap of taps) result.get(tap.claim_id)?.calls.push(tap.at);
   for (const note of notes) {
     result.get(note.claim_id)?.comments.push({
       id: note.id,
