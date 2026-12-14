@@ -228,11 +228,6 @@ export interface AppState {
   /** The custom range on KPIs, as YYYY-MM-DD. */
   kpiFrom: string;
   kpiTo: string;
-  /** The called-leads control on Assigned: what it shows, the chosen day ('' for the current one) and its calendar. */
-  callView: 'today' | 'week' | 'month' | 'date';
-  callDate: string;
-  callCalMonth: string;
-  callCalOpen: boolean;
   read: Record<string, boolean>;
   /** Which modal is showing: a lead id, or the name of a sheet. */
   modal: string | null;

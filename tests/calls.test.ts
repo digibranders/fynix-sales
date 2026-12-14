@@ -6,7 +6,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
 import { one, openDb } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
-import { atLatest, callRange, callsNote, periodRange, stepCalls, workIn } from '../web-src/sales/calls.js';
+import { periodRange } from '../web-src/sales/calls.js';
 
 const at = (day: number, hour = 12): number => new Date(2026, 11, day, hour).getTime();
 
@@ -28,67 +28,6 @@ describe('the KPI periods', () => {
   it('falls back to today while a custom date is missing', () => {
     assert.deepEqual(periodRange('custom', '', '', now), { since: at(16, 0), until: at(17, 0) });
   });
-});
-
-describe('the Today, This week and This month control on Assigned', () => {
-  const now = new Date(2026, 11, 16, 15, 30); /* Wednesday 16 December */
-
-  it('covers the current period, or an earlier one in full', () => {
-    assert.deepEqual(callRange('today', '', now), { since: at(16, 0), until: at(17, 0) });
-    assert.deepEqual(callRange('date', '2026-12-03', now), { since: at(3, 0), until: at(4, 0) });
-    assert.deepEqual(callRange('week', '', now), { since: at(14, 0), until: at(17, 0) });
-    assert.deepEqual(callRange('week', '2026-12-09', now), { since: at(7, 0), until: at(14, 0) });
-    assert.deepEqual(callRange('month', '2026-11-01', now), { since: new Date(2026, 10, 1).getTime(), until: at(1, 0) });
-  });
-
-  it('steps a day, a week or a month, and stops at the current one', () => {
-    assert.deepEqual(stepCalls('today', '', -1, now), { view: 'date', date: '2026-12-15' });
-    assert.deepEqual(stepCalls('date', '2026-12-15', 1, now), { view: 'today', date: '' });
-    assert.deepEqual(stepCalls('today', '', 1, now), { view: 'today', date: '' });
-    assert.deepEqual(stepCalls('week', '', -1, now), { view: 'week', date: '2026-12-07' });
-    assert.deepEqual(stepCalls('week', '2026-12-07', 1, now), { view: 'week', date: '' });
-    assert.deepEqual(stepCalls('month', '', -1, now), { view: 'month', date: '2026-11-01' });
-    assert.deepEqual(stepCalls('month', '2026-11-01', 1, now), { view: 'month', date: '' });
-  });
-
-  it('knows when there is nothing later to step to', () => {
-    assert.equal(atLatest('today', ''), true);
-    assert.equal(atLatest('week', ''), true);
-    assert.equal(atLatest('week', '2026-12-07'), false);
-    assert.equal(atLatest('date', '2026-12-03'), false);
-  });
-
-  it('says in words what is on screen', () => {
-    assert.equal(callsNote('today', '', now), 'Wed 16 Dec');
-    assert.equal(callsNote('date', '2026-12-03', now), 'Thu 3 Dec');
-    assert.equal(callsNote('week', '', now), '14 Dec to 16 Dec');
-    assert.equal(callsNote('week', '2026-12-09', now), '7 Dec to 13 Dec');
-    assert.equal(callsNote('month', '2026-11-01', now), 'November 2026');
-  });
-});
-
-describe('the work done on a lead in a period', () => {
-  const claim = {
-    calls: [at(14), at(16, 10), at(16, 11)],
-    history: [{ s: 'New', t: at(10) }, { s: 'Follow Up', t: at(16, 12) }],
-    comments: [
-      { by: 'me', at: at(16, 13), text: 'Call back Friday', stage: 'Follow Up' },
-      { by: 'sys', at: at(16, 14), text: 'Verified', stage: 'Follow Up' },
-    ],
-  };
-
-  it('counts the calls and keeps the latest own note', () => {
-    assert.deepEqual(workIn(claim, 'me', at(16, 0), at(17, 0)), { calls: 2, note: 'Call back Friday', updated: true });
-  });
-
-  it('keeps a call with nothing written after it', () => {
-    assert.deepEqual(workIn(claim, 'me', at(14, 0), at(15, 0)), { calls: 1, note: '', updated: false });
-  });
-
-  it('does not treat assigning the lead as an update', () => {
-    assert.equal(workIn(claim, 'me', at(10, 0), at(11, 0)), null);
-  });
-
 });
 
 describe('recording a Call tap', () => {
