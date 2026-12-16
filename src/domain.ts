@@ -1,4 +1,4 @@
-import { stateOf } from './states.js';
+import { cityOf, stateOf } from './states.js';
 import type { Category, Db, Params } from './db.js';
 import { all, inClause, one, run } from './db.js';
 import type { ParsedLead } from './importer.js';
@@ -180,7 +180,7 @@ export const LEAD_COLUMNS = [
 /** One parsed CSV row, in the same order as LEAD_COLUMNS. */
 export function leadValues(id: string, listId: string, lead: ParsedLead): Params {
   return [
-    id, listId, lead.externalId, lead.name, lead.googleCategory, lead.area, lead.city, lead.address, lead.phone, lead.website,
+    id, listId, lead.externalId, lead.name, lead.googleCategory, lead.area, cityOf(lead.city, lead.address), lead.address, lead.phone, lead.website,
     JSON.stringify(lead.emails), lead.whatsapp, JSON.stringify(lead.hours), lead.company, lead.jobTitle, lead.personalNumber,
     lead.keywords, lead.linkedinUrl, lead.country, lead.state, JSON.stringify(lead.socialLinks), lead.mainCategory,
     stateOf(lead.state, lead.address, lead.city),

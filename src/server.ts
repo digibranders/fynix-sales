@@ -1,6 +1,6 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
-import { fillStateNames, openDb } from './db.js';
+import { fillCities, fillStateNames, openDb } from './db.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -25,6 +25,11 @@ async function main(): Promise<void> {
       if (filled > 0) console.log(`Worked out the state of ${filled} leads`);
     })
     .catch((error: unknown) => console.error('Could not work out the state of older leads', error));
+  void fillCities(db)
+    .then((filled) => {
+      if (filled > 0) console.log(`Worked out the city of ${filled} leads`);
+    })
+    .catch((error: unknown) => console.error('Could not work out the city of older leads', error));
 }
 
 main().catch((error: unknown) => {
