@@ -634,7 +634,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       });
       items.sort((a, b) => b.n - a.n || b.w - a.w);
     }
-    return { items: items.slice(0, 50), total: items.length };
+    /* every city is listed, as nobody can type the name of one they have not seen; the other lists stop at 50 */
+    return { items: id === 'city' ? items : items.slice(0, 50), total: items.length };
   }
   function optHtml(attr: string, v: string, l: string, sub: string, sel: boolean, zero?: boolean, icon?: string, count?: string): string {
     return '<button type="button" class="opt' + (zero ? ' zero' : '') + '" role="option" ' + attr + '="' + esc(v) + '" aria-selected="' + sel + '">' + (icon || '') + '<span class="ol"><span>' + esc(l) + '</span>' + (sub ? '<span class="sm">' + esc(sub) + '</span>' : '') + '</span>' + (count ? '<span class="oc">' + esc(count) + '</span>' : '') + CHECK + '</button>';
