@@ -4,8 +4,9 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db.js';
-import { all, openDb, run } from '../src/db.js';
+import { all, fillCities, one, openDb, run } from '../src/db.js';
 import { seedDatabase } from '../src/seed.js';
+import { cityOf } from '../src/states.js';
 
 const PASSWORD = 'test-password-123';
 const SERVICE = 'reach-website';
@@ -52,5 +53,39 @@ describe('filtering open leads by city', () => {
     const page = await get<Page>(`/api/sales/leads?service=${SERVICE}&state=Maharashtra&city=Nagpur`);
     assert.equal(page.total, 3);
     assert.deepEqual([...new Set(page.leads.map((l) => l.city))], ['Nagpur']);
+  });
+});
+
+describe('working out a lead’s city', () => {
+  it('keeps the city the file gave', () => {
+    assert.equal(cityOf('Nagpur', 'Gandhibagh, Nagpur, Maharashtra 440018'), 'Nagpur');
+  });
+
+  it('reads it from the address, just before the state, when the file has none or says Other', () => {
+    assert.equal(cityOf('', 'Samru Baugh Rd, Bhiwandi, Maharashtra 421308'), 'Bhiwandi');
+    assert.equal(cityOf('Other', 'Kandivali West, Mumbai, Maharashtra 400067, India'), 'Mumbai');
+    assert.equal(cityOf('other', 'Old Jalna, Jalna, Maharashtra'), 'Jalna');
+    /* a city territory is its own city, whatever locality comes before it */
+    assert.equal(cityOf('', 'Ajmal Khan Rd, Karol Bagh, Delhi 110005'), 'Delhi');
+    assert.equal(cityOf('', 'Connaught Place, New Delhi, Delhi 110001'), 'New Delhi');
+  });
+
+  it('leaves it empty when the address does not say', () => {
+    assert.equal(cityOf('', 'Kothrud, Pune'), '');
+    assert.equal(cityOf('', 'Maharashtra 440018'), '');
+    /* a street or building before the state is not a city */
+    assert.equal(cityOf('', 'Sonam Society, Shop no 7 Opposite LIC Office, Maharashtra'), '');
+    assert.equal(cityOf('Other', ''), '');
+  });
+});
+
+describe('leads imported before the city was worked out', () => {
+  it('gets its city filled in, once', async () => {
+    const id = (await one<{ id: string }>(db, "SELECT id FROM leads WHERE name LIKE 'Sample %' ORDER BY name DESC LIMIT 1"))?.id;
+    assert.ok(id);
+    await run(db, "UPDATE leads SET city = '', address = 'Parnaka, Kaneri, Bhiwandi, Maharashtra 421308' WHERE id = ?", [id]);
+    assert.ok((await fillCities(db)) >= 1);
+    assert.equal((await one<{ city: string }>(db, 'SELECT city FROM leads WHERE id = ?', [id]))?.city, 'Bhiwandi');
+    assert.equal(await fillCities(db), 0);
   });
 });

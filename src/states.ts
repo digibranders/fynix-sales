@@ -44,3 +44,24 @@ export function stateOf(state: string, address: string, city = ''): string {
   }
   return '';
 }
+
+/** Words that mark part of an address as a building or a street, not a city. */
+const NOT_A_CITY = /\d|\b(shop|opp|opposite|near|behind|road|rd|floor|society|building|lane|marg|street)\b/i;
+
+/**
+ * The city a lead is in: the one its file gave, or, when that is blank or "Other", the part of the address just
+ * before the state ("..., Bhiwandi, Maharashtra 421308"). Empty when the address does not say.
+ */
+export function cityOf(city: string, address: string): string {
+  const own = (city || '').trim();
+  if (own && own.toLowerCase() !== 'other') return own;
+  const parts = (address || '').split(',').map((p) => p.trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const state = lookup(parts[i] ?? '');
+    if (!state) continue;
+    const before = parts[i - 1] ?? '';
+    if (state === 'Delhi' || state === 'Chandigarh') return before === 'New Delhi' ? before : state;
+    return before.length <= 30 && !NOT_A_CITY.test(before) ? before : '';
+  }
+  return '';
+}

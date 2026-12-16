@@ -6,7 +6,7 @@ import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from './schema.js';
-import { stateOf } from './states.js';
+import { cityOf, stateOf } from './states.js';
 
 export type Param = string | number | null;
 export type Params = Param[];
@@ -67,6 +67,32 @@ export async function fillStateNames(db: Db): Promise<number> {
       rows.flatMap((r) => [r.id, stateOf(r.state, r.address, r.city)]),
     );
     filled += rows.length;
+  }
+}
+
+/**
+ * Fills the city of leads imported without one, or marked "Other", from their address. Leads whose address does not
+ * say are left as they are, so this can run at every start.
+ */
+export async function fillCities(db: Db): Promise<number> {
+  let filled = 0;
+  let after = '';
+  for (;;) {
+    const rows = await all<{ id: string; city: string; address: string }>(
+      db,
+      "SELECT id, city, address FROM leads WHERE id > ? AND (trim(city) = '' OR lower(trim(city)) = 'other') AND address <> '' ORDER BY id LIMIT 2000",
+      [after],
+    );
+    if (rows.length === 0) return filled;
+    after = rows[rows.length - 1]?.id ?? after;
+    const found = rows.map((r) => ({ id: r.id, city: cityOf(r.city, r.address) })).filter((r) => r.city);
+    if (found.length === 0) continue;
+    await run(
+      db,
+      `UPDATE leads AS l SET city = v.city FROM (VALUES ${found.map(() => '(?::text, ?::text)').join(', ')}) AS v(id, city) WHERE l.id = v.id`,
+      found.flatMap((r) => [r.id, r.city]),
+    );
+    filled += found.length;
   }
 }
 
