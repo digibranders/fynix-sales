@@ -166,6 +166,8 @@ function categoryGroups(): Map<string, number> {
 export interface OpenQuery {
   q: string;
   state: string;
+  /** A city inside that state, or '' for all. */
+  city: string;
   /** Industry group, or null for all. */
   group: number | null;
   need: Detail[];
@@ -184,6 +186,10 @@ function openFilters(query: OpenQuery): { sql: string; params: Params } {
   if (query.state) {
     parts.push('l.state_name = ?');
     params.push(query.state);
+  }
+  if (query.city) {
+    parts.push('trim(l.city) = ?');
+    params.push(query.city);
   }
   if (query.group !== null) {
     const names = [...categoryGroups()].filter(([, group]) => group === query.group).map(([name]) => name);
@@ -228,6 +234,15 @@ export async function openFacets(db: Db, workspaceId: string) {
   for (const row of await all<{ name: string | null; n: number | string }>(db, `SELECT l.state_name AS name, COUNT(*) AS n ${OPEN_FROM} GROUP BY l.state_name`, [workspaceId])) {
     if (row.name) states[row.name] = Number(row.n);
   }
+  /* cities are listed under their state, as two states can have a city of the same name */
+  const cities: Record<string, Record<string, number>> = {};
+  for (const row of await all<{ state: string; city: string; n: number | string }>(
+    db,
+    `SELECT l.state_name AS state, trim(l.city) AS city, COUNT(*) AS n ${OPEN_FROM} AND l.state_name <> '' AND trim(l.city) <> '' GROUP BY l.state_name, trim(l.city)`,
+    [workspaceId],
+  )) {
+    (cities[row.state] ??= {})[row.city] = Number(row.n);
+  }
   const groups: Record<string, number> = {};
   const byGroup = categoryGroups();
   for (const row of await all<{ name: string; n: number | string }>(db, `SELECT lower(l.google_category) AS name, COUNT(*) AS n ${OPEN_FROM} GROUP BY lower(l.google_category)`, [workspaceId])) {
@@ -238,6 +253,7 @@ export async function openFacets(db: Db, workspaceId: string) {
     open: Number(totals?.open ?? 0),
     has: { phone: Number(totals?.phone ?? 0), web: Number(totals?.web ?? 0), email: Number(totals?.email ?? 0) },
     states,
+    cities,
     groups,
   };
 }

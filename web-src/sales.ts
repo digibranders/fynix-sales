@@ -54,7 +54,7 @@ function isTab(t: string): t is Tab {
   return t === 'info' || t === 'assigned' || t === 'kpi' || t === 'coupons' || t === 'profile';
 }
 function isDdId(id: string): id is DdId {
-  return id === 'area' || id === 'grp' || id === 'cat';
+  return id === 'area' || id === 'city' || id === 'grp' || id === 'cat';
 }
 /** The three KPI boxes. */
 const KPI_BOXES = { assigned: 'Assigned', contacted: 'Contacted', paid: 'Paid' } as const;
@@ -188,7 +188,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
   /** The word for a stage as it shows on screen is SL(); STAGES, ALLSTAGES and PAGE live in sales/consts.ts. */
   const state: AppState = {
-    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
+    user: DATA.me.id, service: SERVICES[0].id, tab: 'info', q: '', area: '', city: '', grp: '', cat: '', need: defaultNeed(), without: defaultWithout(), open: '', sort: 'rev', page: 0,
     selected: null, showDetail: false, stageFilter: '', logStage: '', stgOpen: {}, stgLead: '', calMonth: '', qf: '', closedOpen: false, lostOpen: false,
     kpiPeriod: 'month', kpiFrom: dayOffset(0), kpiTo: dayOffset(0), kpiCal: '', kpiCalMonth: '', kpiPick: null, read: {}, modal: null, picked: [], pickArmed: false,
   };
@@ -387,6 +387,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (q) p.set('q', q);
     if (hasFullFilters()) {
       if (state.area) p.set('state', state.area);
+      if (state.area && state.city) p.set('city', state.city);
       if (state.grp !== '') p.set('group', String(state.grp));
     }
     const offered = needChoices().map((n) => n[0]);
@@ -423,7 +424,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
       facets = { service, data };
       if (service !== state.service) return;
       if (fd.open) renderDrawer();
-      else if (state.tab === 'info' && (state.open === 'area' || state.open === 'grp')) renderInfo();
+      else if (state.tab === 'info' && (state.open === 'area' || state.open === 'city' || state.open === 'grp')) renderInfo();
     }).catch(() => {
       wantedFacets = '';
     });
@@ -500,7 +501,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
 
     let h = '<div class="head"><h1>Leads</h1><span class="sub">' + esc(svcName()) + '</span></div>' +
       '<div class="tools"><div class="tools-d">' +
-      (hasFullFilters() ? ddHtml('area', 'Filter by state') + ddHtml('grp', 'Filter by category') : '') + toolsWsHtml() + needsHtml() +
+      (hasFullFilters() ? ddHtml('area', 'Filter by state') + ddHtml('city', 'Filter by city') + ddHtml('grp', 'Filter by category') : '') + toolsWsHtml() + needsHtml() +
       '<span class="grow num">' + countText + '</span></div>' +
       '<div class="tools-p"><div class="tp-row"><span class="num">' + countText + '</span>' +
       '<button type="button" class="fbtn" id="fbtn" data-fopen aria-label="Filters' + (activeFilters().length ? ', ' + activeFilters().length + ' active' : '') + '" aria-haspopup="dialog" aria-expanded="' + fd.open + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Filters<i class="fb-n" id="fbn">' + (activeFilters().length || '') + '</i></button></div>' +
@@ -587,6 +588,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   /* ---------- Dropdowns ---------- */
   const DD: Record<DdId, { all: string; search?: string }> = {
     area: { all: 'All states', search: 'Search states' },
+    city: { all: 'All cities', search: 'Search cities' },
     grp: { all: 'All categories', search: 'Search categories' },
     cat: { all: 'All categories', search: 'Search ' + CATS.length.toLocaleString() + ' categories' },
   };
@@ -597,6 +599,8 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function ddLabel(id: DdId): string {
     const v = ddCurrent(id);
     const d = DD[id];
+    /* cities belong to a state, so one has to be picked first */
+    if (id === 'city' && !state.area) return 'City: pick a state';
     if (v === '') return d.all;
     if (id === 'grp') return GROUPS[Number(v)];
     if (id === 'cat') return catLabel(v);
@@ -610,6 +614,10 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     if (id === 'area') {
       Object.assign(m, known?.states ?? {});
       items = Object.keys(m).filter((a) => !ql || a.toLowerCase().indexOf(ql) > -1).map((a) => ({ v: a, l: a, sub: plural(m[a]), n: m[a], w: 0, zero: false }));
+      items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
+    } else if (id === 'city') {
+      Object.assign(m, known?.cities[state.area] ?? {});
+      items = Object.keys(m).filter((c) => !ql || c.toLowerCase().indexOf(ql) > -1).map((c) => ({ v: c, l: c, sub: plural(m[c]), n: m[c], w: 0, zero: false }));
       items.sort((a, b) => b.n - a.n || a.l.localeCompare(b.l));
     } else if (id === 'grp') {
       Object.assign(m, known?.groups ?? {});
@@ -636,7 +644,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const cur = ddCurrent(id);
     const d = DD[id];
     /* States and categories show their lead count beside the name; the rest keep it underneath. */
-    const beside = id === 'area' || id === 'grp';
+    const beside = id === 'area' || id === 'city' || id === 'grp';
     let h = (d.all && !q.trim() ? optHtml('data-v', '', d.all, '', cur === '') : '') + r.items.map((it) => optHtml('data-v', it.v, it.l, beside ? '' : it.sub, cur === it.v, it.zero, undefined, beside ? it.sub : '')).join('');
     h = h.replace(/data-v=/g, 'data-ddopt="' + id + '" data-v=');
     if (!r.items.length) h += '<div class="sm nores">' + (currentFacets() ? 'No match found.' : 'Loading…') + '</div>';
@@ -646,14 +654,17 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function ddHtml(id: DdId, aria: string): string {
     const open = state.open === id;
     const d = DD[id];
-    return '<div class="combo"><button type="button" class="field combo-btn" data-ddbtn="' + id + '" aria-label="' + esc(aria) + '" aria-haspopup="listbox" aria-expanded="' + open + '"><span>' + esc(ddLabel(id)) + '</span>' + CHEV + '</button>' +
+    return '<div class="combo"><button type="button" class="field combo-btn" data-ddbtn="' + id + '" aria-label="' + esc(aria) + '" aria-haspopup="listbox" aria-expanded="' + open + '"' + (id === 'city' && !state.area ? ' disabled' : '') + '><span>' + esc(ddLabel(id)) + '</span>' + CHEV + '</button>' +
       (open ? '<div class="pop">' + (d.search ? '<input class="field" id="dd-q" type="search" placeholder="' + esc(d.search) + '" aria-label="' + esc(aria) + '">' : '') + '<div class="opts" id="dd-list" role="listbox">' + ddListHtml(id, '') + '</div></div>' : '') + '</div>';
   }
   function ddSet(id: DdId, v: string): void {
     if (id === 'grp') {
       state.grp = v === '' ? '' : parseInt(v, 10);
       if (state.cat && state.grp !== '' && CAT_GROUP[state.cat] !== state.grp) state.cat = '';
-    } else state[id] = v;
+    } else {
+      if (id === 'area' && v !== state.area) state.city = '';
+      state[id] = v;
+    }
     state.page = 0;
   }
   function setOpen(next: string): void {
@@ -707,7 +718,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     state.pickArmed = false;
     state.selected = null;
     state.showDetail = false;
-    state.q = state.area = state.cat = '';
+    state.q = state.area = state.city = state.cat = '';
     state.kpiPick = null;
     state.grp = '';
     state.need = defaultNeed();
@@ -848,6 +859,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
   function activeFilters(): [string, string][] {
     const a: [string, string][] = [];
     if (state.area && hasFullFilters()) a.push(['area', state.area]);
+    if (state.city && hasFullFilters()) a.push(['city', state.city]);
     if (state.grp !== '' && hasFullFilters()) a.push(['grp', GROUPS[Number(state.grp)]]);
     if (state.cat && hasFullFilters()) a.push(['cat', catLabel(state.cat)]);
     state.need.forEach((k) => {
@@ -936,11 +948,13 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     const act = activeFilters().length;
     function acc(id: DdId, title: string): string {
       const on = fd.sec === id;
-      return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdsec="' + id + '" aria-expanded="' + on + '"><span><b>' + title + '</b><span class="v">' + esc(ddLabel(id)) + '</span></span>' + CHEV + '</button>' +
+      /* the city list depends on the state, so it waits for one */
+      const off = id === 'city' && !state.area;
+      return '<div class="fd-sec"><button type="button" class="fd-acc" data-fdsec="' + id + '" aria-expanded="' + on + '"' + (off ? ' disabled' : '') + '><span><b>' + title + '</b><span class="v">' + esc(off ? 'Pick a state first' : ddLabel(id)) + '</span></span>' + CHEV + '</button>' +
         (on ? '<input class="field" id="fd-q" type="search" placeholder="' + esc(DD[id].search ?? '') + '" aria-label="' + esc(title) + '" value="' + esc(fd.q) + '"><div class="opts fd-list" id="fd-list" role="listbox">' + ddListHtml(id, fd.q) + '</div>' : '') + '</div>';
     }
     d.innerHTML = '<div class="fd-h"><h2>Filters</h2><button type="button" class="fd-x" data-fdclose aria-label="Close filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
-      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? withoutDrawerHtml() + acc('area', 'State') + acc('grp', 'Category') : '') + '</div>' +
+      '<div class="fd-b">' + needsDrawerHtml() + (hasFullFilters() ? withoutDrawerHtml() + acc('area', 'State') + acc('city', 'City') + acc('grp', 'Category') : '') + '</div>' +
       '<div class="fd-f">' + (act ? '<button type="button" class="btn" data-fdclear>Clear all</button>' : '') + '<button type="button" class="btn primary" data-fdclose>Show ' + matchText() + '</button></div>';
   }
   function openDrawer(): void {
@@ -1035,6 +1049,7 @@ function boot(DATA: Bootstrap, GBC: GbcData): void {
     }
     if (closestOf(e, '[data-fdclear]')) {
       state.area = '';
+      state.city = '';
       state.cat = '';
       state.grp = '';
       state.need = [];

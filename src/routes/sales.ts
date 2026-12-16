@@ -45,6 +45,7 @@ const openLeadsQuery = z.object({
   service: z.string().min(1).max(80),
   q: z.string().max(100).default(''),
   state: z.string().max(60).default(''),
+  city: z.string().max(80).default(''),
   group: z.coerce.number().int().min(0).max(200).optional(),
   need: details,
   without: details,
@@ -147,7 +148,7 @@ export function registerSalesRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = salesUser(request);
     const query = openLeadsQuery.parse(request.query);
     const ids = await memberOf(user.id, query.service);
-    return openPage(db, user.id, ids, query.service, { q: query.q, state: query.state, group: query.group ?? null, need: query.need, without: query.without, page: query.page });
+    return openPage(db, user.id, ids, query.service, { q: query.q, state: query.state, city: query.city, group: query.group ?? null, need: query.need, without: query.without, page: query.page });
   });
 
   app.get('/api/sales/leads/facets', async (request) => {
