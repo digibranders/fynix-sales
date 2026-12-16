@@ -130,6 +130,8 @@ export interface OpenFacets {
   open: number;
   has: Record<string, number>;
   states: Record<string, number>;
+  /** For each state, its cities and how many open leads each has. */
+  cities: Record<string, Record<string, number>>;
   groups: Record<string, number>;
 }
 
@@ -192,7 +194,7 @@ export interface Service {
 export type Tab = 'info' | 'assigned' | 'kpi' | 'coupons' | 'profile';
 export type KpiPeriod = 'today' | 'week' | 'month' | 'custom';
 /** The three filter dropdowns. */
-export type DdId = 'area' | 'grp' | 'cat';
+export type DdId = 'area' | 'city' | 'grp' | 'cat';
 
 export interface AppState {
   /** Open leads ticked on the Leads tab, to be assigned together. */
@@ -204,6 +206,7 @@ export interface AppState {
   tab: Tab;
   q: string;
   area: string;
+  city: string;
   grp: number | '';
   cat: string;
   need: string[];
