@@ -246,7 +246,7 @@
 .team .v-review-btn .num,.team .pl-btn .num{font-weight:600}
 
 /* The number is right-aligned in a slot two digits wide, so it sits against its icon and the icons stay in one column. */
-.team .pl-btn .num,.team .v-review-btn .num{display:inline-block;min-width:2ch;text-align:right}
+.team .pl-btn .num,.team .v-review-btn .num{display:inline-block;min-width:4ch;text-align:right}
 
 /* Phone: the two Team buttons are boxed and separate (placed last so the no-outline desktop rules above don't strip them). */
 @media (max-width:700px){
