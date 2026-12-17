@@ -44,6 +44,8 @@ export interface LeadList {
 export interface PersonStats {
   assigned: number;
   contacted: number;
+  /** Leads given to them before the chosen period that they first contacted inside it (the manager's Team page only). */
+  contactedOlder?: number;
   meetings: number;
   won: number;
   verifiedWon?: number;

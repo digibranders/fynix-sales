@@ -265,6 +265,12 @@ describe('manager', () => {
     const popup = (await call(nisha, 'GET', `/api/manager/people/${priyaId}/leads?period=today`)).body as unknown as { leads: unknown[] };
     assert.equal(popup.leads.length, todayStats?.contacted, 'the popup lists exactly the leads the number counts');
 
+    // The two claims given out three days ago but contacted today are the "older leads" of today, and the popup lists the same ones.
+    const olderStats = ((await call(nisha, 'GET', '/api/manager/bootstrap?period=today')).body as unknown as { people: { name: string; stats: { contactedOlder: number } }[] }).people.find((p) => p.name === 'Priya Sharma')?.stats;
+    assert.equal(olderStats?.contactedOlder, 2);
+    const olderPopup = (await call(nisha, 'GET', `/api/manager/people/${priyaId}/leads?period=today&older=1`)).body as unknown as { leads: { id: string }[] };
+    assert.deepEqual(olderPopup.leads.map((l) => l.id).sort(), [claimIds[0] ?? '', claimIds[1] ?? ''].sort());
+
     // Salesperson cannot call verify API
     assert.equal((await call(priya, 'PATCH', `/api/manager/claims/${claimIds[0]}/verify`, { verified: 1 })).status, 403);
   });

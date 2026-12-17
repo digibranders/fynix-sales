@@ -179,7 +179,7 @@ export async function loadPeople(db: Db, scope: Category[] | null, since: number
     : await all<UserRow>(db, 'SELECT id, name, email, role, category, active, last_login_at FROM users ORDER BY role DESC, name');
   const coupons = await loadPersonCoupons(db, users.filter((u) => u.role === 'sales').map((u) => u.id), since, until);
   return Promise.all(users.map(async (u) => {
-    const stats = { assigned: 0, contacted: 0, meetings: 0, won: 0, verifiedWon: 0 };
+    const stats = { assigned: 0, contacted: 0, contactedOlder: 0, meetings: 0, won: 0, verifiedWon: 0 };
     // Everything they own right now, whatever the period: what deleting or deactivating them would have to deal with.
     let owned = 0;
     let ownedPaid = 0;
@@ -201,6 +201,17 @@ export async function loadPeople(db: Db, scope: Category[] | null, since: number
             WHERE c.owner_id = ?${assignedInPeriod ? ' AND c.created_at >= ? AND c.created_at < ?' : ''} GROUP BY c.id) AS firsts WHERE first_at >= ? AND first_at < ?`,
         assignedInPeriod ? [u.id, since, until, month, until] : [u.id, month, until],
       );
+      // Leads handed over before this period whose first contact happened inside it: the earlier days' leads they got round to.
+      if (assignedInPeriod) {
+        stats.contactedOlder = await claimCount(
+          db,
+          `SELECT COUNT(*) AS n FROM (
+             SELECT c.id, MIN(e.at) AS first_at FROM claims c
+               JOIN claim_events e ON e.claim_id = c.id AND e.status <> 'New'
+              WHERE c.owner_id = ? AND c.created_at < ? GROUP BY c.id) AS firsts WHERE first_at >= ? AND first_at < ?`,
+          [u.id, since, month, until],
+        );
+      }
       for (const [key, stage] of [['meetings', 'Meeting'], ['won', 'Won']] as const) {
         // A paid deal the manager marked False is not a paid deal, so it leaves the Paid count (it stays in Contacted).
         stats[key] = await claimCount(
