@@ -42,6 +42,8 @@ interface State {
   dpM: number;
   /** The salesperson whose leads are open in the popup, and those leads once loaded. */
   leadsUser: { id: string; name: string } | null;
+  /** The popup lists leads handed over before the chosen period instead of this period's. */
+  leadsOlder: boolean;
   personLeads: PersonLead[] | null;
   /** The stage the leads popup is narrowed to ('all' shows every lead). */
   leadStage: string;
@@ -70,6 +72,7 @@ const S: State = {
   dpY: new Date().getFullYear(),
   dpM: new Date().getMonth(),
   leadsUser: null,
+  leadsOlder: false,
   personLeads: null,
   leadStage: 'all',
   leadPage: 1,
@@ -248,20 +251,22 @@ function vTeam(): string {
     (S.dpOpen ? calendarHtml() : '') +
     '</div></div>';
   h +=
-    '<div class="tw cards team"><table><thead><tr><th style="width:1%;white-space:nowrap">Sr. no</th><th>Name</th>' + (showCat ? '<th>Category</th>' : '') + '<th>Services</th><th>Assigned</th><th>Contacted</th><th>Paid</th><th>Status</th></tr></thead><tbody>' +
+    '<div class="tw cards team"><table><thead><tr><th style="width:1%;white-space:nowrap">Sr. no</th><th>Name</th>' + (showCat ? '<th>Category</th>' : '') + '<th>Services</th><th>Assigned</th><th>Contacted</th><th>Older leads</th><th>Paid</th><th>Status</th></tr></thead><tbody>' +
     (people.length
       ? people
           .map((p, i) => {
             const state = !p.active ? 'Deactivated' : p.invited ? 'Invited' : 'Active';
             const won = p.stats.won;
+            const olderN = p.stats.contactedOlder ?? 0;
+            const olderTd = '<td data-label="Older leads" data-l="older"><button type="button" class="btn sm pl-btn" data-person-leads="' + p.id + '" data-person-name="' + esc(p.name) + '" data-older="1" title="Leads from earlier days that were contacted in this period" aria-label="View ' + esc(p.name) + '\'s older leads, ' + olderN + ' contacted"><span class="pl-l">Older leads</span><span class="num">' + olderN + '</span><span class="v-chip">' + EYE + '</span></button></td>';
             const closedTd = '<td data-label="Paid" data-l="closed"><div class="v-cell"><button type="button" class="btn sm v-review-btn" data-verify-user="' + p.id + '" data-verify-name="' + esc(p.name) + '" title="Verify paid deals" aria-label="Verify paid deals, ' + won + ' paid"><span class="pl-l">Paid</span><span class="num">' + won + '</span><span class="v-chip">' + SHIELD + '</span></button></div></td>';
             return (
-              '<tr><td class="muted num" data-l="n">' + (i + 1) + '</td><td data-l="name"><span class="own static"><span class="av">' + esc(p.ini) + '</span><span>' + esc(p.name) + '</span></span></td>' + (showCat ? '<td data-l="cat">' + (p.category ? ct(p.category) : '') + '</td>' : '') + '<td data-label="Services" data-l="svc">' + chips(p) + '</td><td data-label="Assigned" data-l="assigned">' + num(p.stats.assigned) + '</td><td data-label="Contacted" data-l="leads"><button type="button" class="btn sm pl-btn" data-person-leads="' + p.id + '" data-person-name="' + esc(p.name) + '" title="View leads" aria-label="View ' + esc(p.name) + '\'s leads, ' + p.stats.contacted + ' contacted"><span class="pl-l">Contacted</span><span class="num">' + p.stats.contacted + '</span><span class="v-chip">' + EYE + '</span></button></td>' + closedTd +
+              '<tr><td class="muted num" data-l="n">' + (i + 1) + '</td><td data-l="name"><span class="own static"><span class="av">' + esc(p.ini) + '</span><span>' + esc(p.name) + '</span></span></td>' + (showCat ? '<td data-l="cat">' + (p.category ? ct(p.category) : '') + '</td>' : '') + '<td data-label="Services" data-l="svc">' + chips(p) + '</td><td data-label="Assigned" data-l="assigned">' + num(p.stats.assigned) + '</td><td data-label="Contacted" data-l="leads"><button type="button" class="btn sm pl-btn" data-person-leads="' + p.id + '" data-person-name="' + esc(p.name) + '" title="View leads" aria-label="View ' + esc(p.name) + '\'s leads, ' + p.stats.contacted + ' contacted"><span class="pl-l">Contacted</span><span class="num">' + p.stats.contacted + '</span><span class="v-chip">' + EYE + '</span></button></td>' + olderTd + closedTd +
               '<td data-l="state"><span class="dotl' + (p.active && !p.invited ? '' : ' off') + '"><i></i>' + state + '</span></td></tr>'
             );
           })
           .join('')
-      : '<tr><td colspan="' + (showCat ? 8 : 7) + '"><div class="empty"><b>No salespeople yet</b>They appear here once a superadmin invites them.</div></td></tr>') +
+      : '<tr><td colspan="' + (showCat ? 9 : 8) + '"><div class="empty"><b>No salespeople yet</b>They appear here once a superadmin invites them.</div></td></tr>') +
     '</tbody></table></div>';
   return h;
 }
@@ -383,7 +388,7 @@ function vPersonModal(): string {
   if (!items) {
     body = '<div class="empty">Loading leads...</div>';
   } else if (items.length === 0) {
-    body = '<div class="empty"><b>No contacted leads</b>' + esc(u.name) + ' has not contacted any leads in this period.</div>';
+    body = '<div class="empty"><b>' + (S.leadsOlder ? 'No older leads' : 'No contacted leads') + '</b>' + esc(u.name) + (S.leadsOlder ? ' has not contacted any leads from earlier days in this period.' : ' has not contacted any leads in this period.') + '</div>';
   } else {
     const counts = new Map<string, number>();
     items.forEach((l) => counts.set(l.status, (counts.get(l.status) ?? 0) + 1));
@@ -404,7 +409,7 @@ function vPersonModal(): string {
   return (
     '<div class="backdrop" data-close-pl></div>' +
     '<div class="modal verify-modal pl-modal" role="dialog" aria-modal="true" aria-labelledby="pl-title">' +
-    '<div class="modal-h"><div><h2 id="pl-title">Leads · ' + esc(u.name) + '</h2>' + filter + '</div>' +
+    '<div class="modal-h"><div><h2 id="pl-title">' + (S.leadsOlder ? 'Older leads' : 'Leads') + ' · ' + esc(u.name) + '</h2>' + filter + '</div>' +
     '<button type="button" class="modal-close-btn" data-close-pl aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4L4 12"/></svg></button></div>' +
     '<div class="modal-b pl-body">' + body + '</div>' +
     '<div class="modal-f"><div id="pl-pager">' + pager + '</div><button type="button" class="btn dark" data-close-pl>Done</button></div>' +
@@ -631,16 +636,17 @@ function loadLeads(keepFocus?: boolean): void {
     .catch(fail);
 }
 
-function openPersonLeads(id: string, name: string): void {
+function openPersonLeads(id: string, name: string, older = false): void {
   S.leadsUser = { id, name };
+  S.leadsOlder = older;
   S.personLeads = null;
   S.leadStage = 'all';
   S.leadPage = 1;
   S.openLead = {};
   render();
-  api<PersonLeads>('GET', '/api/manager/people/' + encodeURIComponent(id) + '/leads?' + periodParams())
+  api<PersonLeads>('GET', '/api/manager/people/' + encodeURIComponent(id) + '/leads?' + periodParams() + (older ? '&older=1' : ''))
     .then((res) => {
-      if (S.leadsUser?.id !== id) return;
+      if (S.leadsUser?.id !== id || S.leadsOlder !== older) return;
       S.personLeads = res.leads;
       render();
     })
@@ -848,7 +854,7 @@ document.addEventListener('click', (e) => {
   }
   if ((c = hit('[data-person-leads]'))) {
     const pid = c.dataset['personLeads'];
-    if (pid) openPersonLeads(pid, c.dataset['personName'] || 'Salesperson');
+    if (pid) openPersonLeads(pid, c.dataset['personName'] || 'Salesperson', c.dataset['older'] === '1');
     return;
   }
   if (hit('[data-close-pl]')) {

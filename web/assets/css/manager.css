@@ -19,9 +19,10 @@
   .team td[data-l="assigned"]{grid-column:2;grid-row:2;padding:0 0 12px;justify-self:end;text-align:right;font-size:13px;color:var(--muted)}
   .cards.team td[data-l="assigned"]::before{display:inline;margin:0 4px 0 0;font-size:13px}
   .team td[data-l="leads"],.team td[data-l="closed"]{grid-row:3;padding:0}
+  .team td[data-l="older"]{grid-row:4;grid-column:1/-1;padding:10px 0 0}
   .team td[data-l="leads"]{grid-column:1}
   .team td[data-l="closed"]{grid-column:2}
-  .cards.team td[data-l="leads"]::before,.cards.team td[data-l="closed"]::before{display:none}
+  .cards.team td[data-l="leads"]::before,.cards.team td[data-l="closed"]::before,.cards.team td[data-l="older"]::before{display:none}
   .team td[data-l="leads"],.team td[data-l="closed"]{min-width:0}
   .team .v-cell{display:block;width:100%}
   .team .pl-btn,.team .v-review-btn{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg);justify-content:space-between;gap:8px;font-size:15px}
