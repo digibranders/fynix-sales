@@ -18,7 +18,7 @@ import {
 } from '../domain.js';
 import { LEAD_COLUMNS, leadValues } from '../domain.js';
 import type { ParsedLead } from '../importer.js';
-import { parseLeadsCsv } from '../importer.js';
+import { parseLeadsCsv, parseLeadsZip } from '../importer.js';
 import { xlsxToCsv } from '../xlsx.js';
 import { inviteEmail } from '../mailer.js';
 import { loadAnnouncements } from '../announcements.js';
@@ -46,8 +46,10 @@ const listCreate = z.object({
   csv: z.string().default(''),
   /** An Excel file, base64 encoded, sent instead of csv. */
   xlsx: z.string().max(30 * 1024 * 1024).optional(),
+  /** A .zip of CSV files (one per state, say), base64 encoded, sent instead of csv. */
+  zip: z.string().max(30 * 1024 * 1024).optional(),
   workspaceIds: z.array(z.string().max(80)).min(1, 'Pick at least one service for this list.').max(50),
-}).refine((v) => v.csv.length > 0 || Boolean(v.xlsx), { message: 'Choose a CSV or Excel file.', path: ['csv'] });
+}).refine((v) => v.csv.length > 0 || Boolean(v.xlsx) || Boolean(v.zip), { message: 'Choose a CSV, Excel or zip file.', path: ['csv'] });
 const userCreate = z.object({
   name: z.string().trim().min(2, 'Enter the full name.').max(80),
   email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(200),
@@ -525,7 +527,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     const body = listCreate.parse(request.body);
     let parsed;
     try {
-      parsed = parseLeadsCsv(body.xlsx ? xlsxToCsv(Buffer.from(body.xlsx, 'base64')) : body.csv);
+      parsed = body.zip
+        ? parseLeadsZip(Buffer.from(body.zip, 'base64'))
+        : parseLeadsCsv(body.xlsx ? xlsxToCsv(Buffer.from(body.xlsx, 'base64')) : body.csv);
     } catch (error) {
       throw new HttpError(400, 'invalid_csv', error instanceof Error ? error.message : 'The file could not be read.');
     }
@@ -585,7 +589,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
         }
       }
       await logActivity(db, body.category, `${me.name} imported ${body.name}`, `${added} leads`);
-      return { id: listId, added, duplicates, skipped: parsed.skipped };
+      return { id: listId, added, duplicates, skipped: parsed.skipped, ...('files' in parsed ? { files: parsed.files } : {}) };
     });
     reply.status(201);
     return result;

@@ -789,7 +789,7 @@ function inviteBody(name: string, email: string, canEmail: boolean, reset: boole
     : 'Copy this link and send it to ' + name + '. They open it and choose ' + what + '. Email is not set up yet.';
 }
 function newForm(): ModalForm {
-  return { error: '', busy: false, id: '', name: '', email: '', role: 'sales', cat: dc(), members: [], lists: [], wss: [], csv: '', xlsx: '', fileName: '', title: '', body: '', link: '', userId: '', canEmail: false, sent: false, hand: { action: 'delete', mode: 'reassign', to: '', dd: false }, coupon: { code: '', kind: 'percent', value: '', months: '', expiry: '', max: '', note: '', calOpen: false, dd: '', calY: new Date().getFullYear(), calM: new Date().getMonth() } };
+  return { error: '', busy: false, id: '', name: '', email: '', role: 'sales', cat: dc(), members: [], lists: [], wss: [], csv: '', xlsx: '', zip: '', fileName: '', title: '', body: '', link: '', userId: '', canEmail: false, sent: false, hand: { action: 'delete', mode: 'reassign', to: '', dd: false }, coupon: { code: '', kind: 'percent', value: '', months: '', expiry: '', max: '', note: '', calOpen: false, dd: '', calY: new Date().getFullYear(), calM: new Date().getMonth() } };
 }
 function loadCouponRows(userId: string): void {
   api<{ coupons: { id: string; code: string; userId: string; payingClients: number; note: string }[] }>('GET', '/api/admin/coupons')
@@ -1011,7 +1011,7 @@ function paintModal(): void {
   } else if (k === 'list') {
     const cat = singleCat(F.cat);
     h =
-      mh('Import data') + '<div class="mb"><label class="drop" style="margin-top:6px"><input id="f-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><b>' + (F.fileName ? esc(F.fileName) : 'Choose a CSV or Excel file') + '</b>' + (F.fileName ? 'Choose a different file' : 'Phones, emails and areas are cleaned on import.') + '</label>' +
+      mh('Import data') + '<div class="mb"><label class="drop" style="margin-top:6px"><input id="f-file" type="file" accept=".csv,.xlsx,.zip,text/csv,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><b>' + (F.fileName ? esc(F.fileName) : 'Choose a CSV, Excel or zip file') + '</b>' + (F.fileName ? 'Choose a different file' : 'A zip of CSV files, one per state, becomes one list. Phones, emails and areas are cleaned on import.') + '</label>' +
       '<label class="fl" for="f-name">Name</label><input class="inp" id="f-name" type="text" maxlength="80" placeholder="e.g. Salons, Bengaluru" value="' + esc(F.name) + '">' +
       '<span class="fl">Category</span>' + catSeg(F.cat) +
       '<span class="fl">Add to ' + esc(catName(cat)) + ' services</span>' + pickRows(wsPick(cat), F.wss, 'wss') + foot('Import', 'list');
@@ -1137,17 +1137,17 @@ function save(kind: SaveKind): void {
       view: 'workspaces',
     }));
   } else if (kind === 'list') {
-    if (!F.csv && !F.xlsx) {
-      F.error = 'Choose a CSV or Excel file.';
+    if (!F.csv && !F.xlsx && !F.zip) {
+      F.error = 'Choose a CSV, Excel or zip file.';
       return paintModal();
     }
     if (F.name.trim().length < 2) {
       F.error = 'Give the list a name.';
       return paintModal();
     }
-    const body: ListCreateBody = { name: F.name.trim(), category: singleCat(F.cat), fileName: F.fileName || 'import.csv', csv: F.csv, ...(F.xlsx ? { xlsx: F.xlsx } : {}), workspaceIds: F.wss };
+    const body: ListCreateBody = { name: F.name.trim(), category: singleCat(F.cat), fileName: F.fileName || 'import.csv', csv: F.csv, ...(F.xlsx ? { xlsx: F.xlsx } : {}), ...(F.zip ? { zip: F.zip } : {}), workspaceIds: F.wss };
     req = api<ListImportResult>('POST', '/api/admin/lists', body).then((r) => ({
-      msg: 'Imported ' + r.added + ' stores' + (r.duplicates ? ' (' + r.duplicates + ' already existed)' : ''),
+      msg: 'Imported ' + r.added + ' stores' + (r.files ? ' from ' + r.files + ' files' : '') + (r.duplicates ? ' (' + r.duplicates + ' already existed)' : ''),
       view: 'lists',
     }));
   } else if (kind === 'person') {
@@ -1834,13 +1834,17 @@ document.addEventListener('change', (e) => {
   if (!file) return;
   const form = S.form.m;
   if (!form) return;
-  if (file.size > 20 * 1024 * 1024) {
-    form.error = 'That file is over 20 MB.';
+  const isXlsx = /\.xlsx$/i.test(file.name);
+  const isZip = /\.zip$/i.test(file.name);
+  const binary = isXlsx || isZip;
+  // A workbook or zip travels as text (base64, a third bigger), so it has less room than a plain CSV.
+  const limit = binary ? 17 : 20;
+  if (file.size > limit * 1024 * 1024) {
+    form.error = 'That file is over ' + limit + ' MB.' + (isZip ? ' Split it into two zips.' : '');
     return paintModal();
   }
-  const isXlsx = /\.xlsx$/i.test(file.name);
-  if (!isXlsx && !/\.csv$/i.test(file.name) && file.type !== 'text/csv') {
-    form.error = 'Choose a .csv or .xlsx file.';
+  if (!binary && !/\.csv$/i.test(file.name) && file.type !== 'text/csv') {
+    form.error = 'Choose a .csv, .xlsx or .zip file.';
     return paintModal();
   }
   const reader = new FileReader();
@@ -1849,11 +1853,13 @@ document.addEventListener('change', (e) => {
     const F = S.form.m;
     if (!F) return;
     const result = String(reader.result);
-    F.csv = isXlsx ? '' : result;
-    F.xlsx = isXlsx ? result.slice(result.indexOf(',') + 1) : '';
+    const payload = binary ? result.slice(result.indexOf(',') + 1) : '';
+    F.csv = binary ? '' : result;
+    F.xlsx = isXlsx ? payload : '';
+    F.zip = isZip ? payload : '';
     F.fileName = file.name;
     F.error = '';
-    if (!F.name.trim()) F.name = file.name.replace(/\.(csv|xlsx)$/i, '').replace(/[_-]+/g, ' ').trim();
+    if (!F.name.trim()) F.name = file.name.replace(/\.(csv|xlsx|zip)$/i, '').replace(/[_-]+/g, ' ').trim();
     paintModal();
   };
   reader.onerror = () => {
@@ -1862,7 +1868,7 @@ document.addEventListener('change', (e) => {
     F.error = 'That file could not be read.';
     paintModal();
   };
-  if (isXlsx) reader.readAsDataURL(file);
+  if (binary) reader.readAsDataURL(file);
   else reader.readAsText(file);
 });
 
