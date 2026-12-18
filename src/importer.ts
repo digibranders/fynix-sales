@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
+import { zipCsvFiles } from './zip.js';
 
 export interface ParsedLead {
   externalId: string;
@@ -140,7 +141,27 @@ function fallbackId(name: string, phone: string, address: string): string {
 }
 
 /** Turns an exported Google Maps style CSV into clean lead records. Rows without a name are skipped. */
-export function parseLeadsCsv(text: string): ParseResult {
+export const MAX_ZIP_LEADS = 150_000;
+
+/** Every CSV inside a .zip (one per state, say) read as one list. A file that cannot be read is named in the error. */
+export function parseLeadsZip(buf: Buffer): ParseResult & { files: number } {
+  const files = zipCsvFiles(buf);
+  const leads: ParsedLead[] = [];
+  let skipped = 0;
+  for (const file of files) {
+    try {
+      const one = parseLeadsCsv(file.text);
+      for (const lead of one.leads) leads.push(lead);
+      skipped += one.skipped;
+    } catch (error) {
+      throw new Error(`${file.name}: ${error instanceof Error ? error.message : 'the file could not be read.'}`, { cause: error });
+    }
+    if (leads.length > MAX_ZIP_LEADS) throw new Error(`The .zip file has more than ${MAX_ZIP_LEADS} leads. Split it into smaller zips.`);
+  }
+  return { leads, skipped, files: files.length };
+}
+
+export function parseLeadsCsv(text: string, maxRows: number = MAX_IMPORT_ROWS): ParseResult {
   let rows: Row[];
   try {
     rows = parse(text, {
@@ -155,8 +176,8 @@ export function parseLeadsCsv(text: string): ParseResult {
     const reason = error instanceof Error ? error.message : 'unreadable file';
     throw new Error(`The file is not a valid CSV: ${reason}`, { cause: error });
   }
-  if (rows.length > MAX_IMPORT_ROWS) {
-    throw new Error(`The file has ${rows.length} rows. The limit is ${MAX_IMPORT_ROWS} per import.`);
+  if (rows.length > maxRows) {
+    throw new Error(`The file has ${rows.length} rows. The limit is ${maxRows} per import.`);
   }
   const first = rows[0];
   if (!first) throw new Error('The file has no rows.');

@@ -208,6 +208,8 @@ export interface ListImportResult {
   id: string;
   added: number;
   duplicates: number;
+  /** How many CSV files a .zip held. */
+  files?: number;
 }
 
 /** POST /api/admin/users */
@@ -240,6 +242,8 @@ export interface ListCreateBody {
   csv: string;
   /** An Excel file, base64 encoded, sent in place of csv. */
   xlsx?: string;
+  /** A .zip of CSV files, base64 encoded, sent in place of csv. */
+  zip?: string;
   workspaceIds: string[];
 }
 
@@ -293,6 +297,7 @@ export interface ModalForm extends LinkInfo {
   csv: string;
   /** The chosen Excel file, base64 encoded. */
   xlsx: string;
+  zip: string;
   fileName: string;
   coupon: CouponForm;
   /** The choice for the leads of someone being deleted or deactivated. */
